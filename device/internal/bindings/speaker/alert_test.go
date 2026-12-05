@@ -100,7 +100,7 @@ func TestAlertOnlyLocalWakeAndRelease(t *testing.T) {
 			t.Fatalf("wake did not duck the alert: %d", got)
 		}
 		if confirmed {
-			d.Confirm()
+			d.Controller(true)
 			d.Cancel()
 			if target.Load() == unityGain {
 				t.Fatal("session close released an ongoing confirmed turn")

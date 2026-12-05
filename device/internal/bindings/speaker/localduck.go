@@ -16,12 +16,23 @@ import (
 // controller never answers for this device — the wake was ceded to another
 // Echo, or the link is gone — so a local duck must end by itself: when the
 // session closes unconfirmed, or after LocalDuckHold, whichever comes first.
+//
+// A crossing while the controller ALREADY holds this Echo ducked (another
+// Echo's turn it ducks with, or its own earlier owner) must leave that duck
+// alone. Until 2026-11-22 Start re-armed the release over it, and the
+// controller, which sends `duck` only when its wire state changes, never
+// re-confirmed: the music came back to full 5s later (or at once on a
+// listen_close without keepDuck) under the rest of the other Echo's reply.
+// Heard as a grouped Echo that "doesn't always duck" while a long Pipecat
+// report was read on its partner — the report's own speech crossing this
+// Echo's wake word is enough to trigger it.
 type LocalDuck struct {
 	set  func(db float64) // PcmSpeaker.SetDuck
 	hold time.Duration
 
 	mu    sync.Mutex
 	timer *time.Timer // non-nil while ducked locally and unconfirmed
+	held  bool        // the controller's last `duck` was on
 }
 
 // LocalDuckHold bounds an unconfirmed local duck. Far above a normal
@@ -37,6 +48,9 @@ func NewLocalDuck(set func(db float64), hold time.Duration) *LocalDuck {
 func (d *LocalDuck) Start(db float64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.held {
+		return // already ducked, and the controller will say when it ends
+	}
 	if d.timer != nil {
 		d.timer.Stop()
 	}
@@ -55,10 +69,12 @@ func (d *LocalDuck) Start(db float64) {
 	d.timer = t
 }
 
-// Confirm hands the duck to the controller: its own on/off follows.
-func (d *LocalDuck) Confirm() {
+// Controller records the controller's `duck` message and hands the duck to it:
+// the caller applies its on/off, and no local release fires until it ends.
+func (d *LocalDuck) Controller(on bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.held = on
 	if d.timer != nil {
 		d.timer.Stop()
 		d.timer = nil
@@ -83,6 +99,7 @@ func (d *LocalDuck) Cancel() {
 func (d *LocalDuck) Reset() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.held = false
 	if d.timer != nil {
 		d.timer.Stop()
 		d.timer = nil

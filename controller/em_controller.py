@@ -1383,10 +1383,9 @@ class Device:
 
     async def listen_close(self, session: int | None = None, reason: str = "",
                            keep_duck: bool = False):
-        """End a private-listening session (the active one by default).
-        Closes it in the router too, so its stragglers are dropped.
-        `keep_duck`: ceded to an Echo it ducks with (em_duckpeers), so keep
-        the local duck rather than bounce it."""
+        """End a private-listening session (the active one by default), in the router too, so its
+        stragglers are dropped. `keep_duck`: ceded to an Echo it ducks with (em_duckpeers), so
+        keep the local duck rather than bounce it."""
         target = self.listen_router.close(session)
         if session is None and target is None:
             return
@@ -1395,6 +1394,7 @@ class Device:
         await self.send_control({"type": "listen_close", "reason": reason,
                                  "session": target if target is not None else session,
                                  **({"keepDuck": True} if keep_duck else {})})
+        await em_player.reassert_duck(self.device_id)  # a held duck outlives the close
 
     async def beam_lock(self):
         # Lock the beamformer onto the speaker's perimeter mic mid-stream —

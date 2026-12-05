@@ -156,11 +156,36 @@ def test_overlapping_turns_on_grouped_echoes_never_bounce():
         await em_player.interrupt("b")
         await em_player.resume_interrupted("a")
         assert devs["a"].ducks() == [True], "a is still in b's group turn"
-        assert devs["b"].ducks() == [True], "b has its own turn"
+        # b's own first owner restates ON (its wake crossing's local duck
+        # would otherwise lapse on older firmware); restated, never bounced.
+        assert devs["b"].ducks() == [True, True], "b has its own turn"
         await em_player.resume_interrupted("b")
     asyncio.run(main())
     assert devs["a"].ducks() == [True, False]
-    assert devs["b"].ducks() == [True, False]
+    assert devs["b"].ducks() == [True, True, False]
+
+
+def test_a_close_on_an_echo_ducked_for_another_turn_restates_the_duck():
+    """2026-11-22: b ducks with a's long reply; a wake crossing on b (a's own
+    speech can do it) ducks b locally with a release of its own, and the
+    listen_close that cedes it lifted b's music under the rest of a's reply
+    while the controller still counted b ducked. The close is followed by ON."""
+    devs = {k: Dev(k) for k in "abc"}
+    devs["c"].audio_mix_capable = False
+    wire(devs, {"a": {"b", "c"}})
+
+    async def main():
+        await em_player.interrupt("a")
+        await em_player.reassert_duck("b")        # b's ceded wake is closed
+        assert devs["b"].ducks() == [True, True]
+        await em_player.reassert_duck("c")        # cannot mix: never ducked
+        await em_player.resume_interrupted("a")
+        await em_player.reassert_duck("b")        # nothing held any more
+        await em_player.reassert_duck("a")
+    asyncio.run(main())
+    assert devs["b"].ducks() == [True, True, False]
+    assert devs["a"].ducks() == [True, False]
+    assert devs["c"].ducks() == []
 
 
 def test_an_echo_with_its_own_turn_is_not_released_by_the_other_turn():

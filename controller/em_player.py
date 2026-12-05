@@ -258,6 +258,22 @@ def ducks_with(holder: str, device_id: str) -> bool:
     return device_id in (held if held is not None else _companions_of(holder))
 
 
+async def reassert_duck(device_id: str) -> None:
+    """Say `duck` on again to an Echo the controller holds ducked, after a
+    listen_close. A wake crossing on that Echo ducked it locally with a
+    release of its own; on firmware before 2026-11-22 the close (or the 5s
+    hold, with keepDuck) then lifted the music under another Echo's reply
+    while this side still counted it ducked, so no message ever put it back.
+    Checked and sent with no await between, so a release decided after this
+    check is queued behind it on the same socket."""
+    if not _wire_ducked(device_id):
+        return
+    device = _get_device(device_id) if _get_device else None
+    if device is None or not getattr(device, "audio_mix_capable", False):
+        return
+    await _send_duck(device_id, True)
+
+
 def _claim_peers(holder: str) -> list:
     """Start ducking holder's companions. Returns those to send ON to."""
     if holder in _peer_holds:
@@ -446,6 +462,7 @@ async def interrupt(device_id: str) -> None:
         # Already ducked on the wire — by an earlier owner here, or with
         # another Echo's turn — means nothing to send.
         already = _wire_ducked(device_id)
+        own_first = s.duck_depth == 0
         s.duck_depth += 1
         # Yield the shared data plane to the response. The music keeps
         # playing from the device's own buffer while the feed holds off.
@@ -454,6 +471,13 @@ async def interrupt(device_id: str) -> None:
             sends.insert(0, (device_id, True, None))
             log.info(f"[{device_id}] duck ON (depth {s.duck_depth})")
         else:
+            if own_first:
+                # Down only for another Echo's turn until now, so this turn
+                # most likely began at this Echo's own wake crossing, whose
+                # local duck (firmware before 2026-11-22) re-arms a 5s
+                # release over the held one: said again to hand it back.
+                # Never a bounce: nothing is released in between.
+                sends.insert(0, (device_id, True, None))
             log.info(f"[{device_id}] duck held (depth {s.duck_depth})")
         await _send_ducks(sends)
         return
