@@ -23,7 +23,7 @@ async def _strategy():
     manager = TaskManager()
     manager.setup(TaskManagerParams(loop=asyncio.get_running_loop()))
     strategy = echomuse.wake_tail_stop_strategy(SpeechTimeoutUserTurnStopStrategy)(
-        user_speech_timeout=0.2, wait_for_transcript=False)
+        user_speech_timeout=echomuse.TURN_PAUSE_S, wait_for_transcript=False)
     await strategy.setup(manager)
     stops = []
 
@@ -66,7 +66,7 @@ def test_a_pause_after_the_wake_word_waits_for_the_command():
         await _start(strategy)
         await _audio(strategy, 1.0)
         await _stop(strategy)
-        await asyncio.sleep(0.4)
+        await asyncio.sleep(echomuse.TURN_PAUSE_S + 0.25)
         assert len(stops) == 1 and stops[0] - t0 > 0.6
         await strategy.cleanup()
     asyncio.run(go())
@@ -81,8 +81,8 @@ def test_a_command_run_on_from_the_wake_word_ends_as_before():
         await _audio(strategy, 1.1)
         await _stop(strategy)
         t0 = loop.time()
-        await asyncio.sleep(0.4)
-        assert len(stops) == 1 and stops[0] - t0 < 0.35
+        await asyncio.sleep(echomuse.TURN_PAUSE_S + 0.25)
+        assert len(stops) == 1 and stops[0] - t0 < echomuse.TURN_PAUSE_S + 0.15
         await strategy.cleanup()
     asyncio.run(go())
 
@@ -112,7 +112,54 @@ def test_only_the_first_segment_of_a_session_is_a_tail():
         await _audio(strategy, 0.2 + STOP)
         await _stop(strategy)            # a short second word ("yes") ends promptly
         t0 = loop.time()
-        await asyncio.sleep(0.4)
-        assert len(stops) == 1 and stops[0] - t0 < 0.35
+        await asyncio.sleep(echomuse.TURN_PAUSE_S + 0.25)
+        assert len(stops) == 1 and stops[0] - t0 < echomuse.TURN_PAUSE_S + 0.15
         await strategy.cleanup()
     asyncio.run(go())
+
+
+def test_a_thinking_pause_mid_request_does_not_end_it():
+    """2026-11-18 01:11:29.82: "...the <brand> uh" then about 0.5 s of quiet ended the
+    turn (VAD stop 0.3 s + 0.2 s timeout) while the user went on for eight seconds."""
+    async def go():
+        strategy, stops = await _strategy()
+        loop = asyncio.get_running_loop()
+        await _audio(strategy, 0.24)
+        await _start(strategy)
+        await _audio(strategy, 4.6)              # "Ask Claude to respond to the <brand> uh"
+        await _stop(strategy)                    # the VAD has heard stop_secs of quiet
+        await asyncio.sleep(0.25)                # ... and a little more: 0.55 s in all
+        assert stops == [], "a thinking pause ended the request"
+        await _start(strategy)                   # "email, and tell them ..."
+        await _audio(strategy, 3.0)
+        await _stop(strategy)
+        t0 = loop.time()
+        await asyncio.sleep(echomuse.TURN_PAUSE_S + 0.25)
+        assert len(stops) == 1 and stops[0] - t0 >= echomuse.TURN_PAUSE_S - 0.05
+        await strategy.cleanup()
+    asyncio.run(go())
+
+
+def test_a_pause_of_0_9_s_in_a_request_does_not_end_it():
+    """2026-11-22 16:03:19: a 10.7 s request ended after about 0.8 s of quiet, and the rest of
+    the sentence came as its own turn. A turn now ends
+    after 1.0 s in all (stop_secs 0.3 + TURN_PAUSE_S 0.7)."""
+    async def go():
+        strategy, stops = await _strategy()
+        await _audio(strategy, 0.24)
+        await _start(strategy)
+        await _audio(strategy, 10.0 + STOP)
+        await _stop(strategy)                    # 0.3 s of quiet behind the VAD
+        await asyncio.sleep(0.6)                 # 0.9 s in all
+        assert stops == [], "a 0.9 s pause ended the request"
+        await _start(strategy)                   # the rest of the sentence
+        await _audio(strategy, 3.0 + STOP)
+        await _stop(strategy)
+        await asyncio.sleep(echomuse.TURN_PAUSE_S + 0.25)
+        assert len(stops) == 1
+        await strategy.cleanup()
+    asyncio.run(go())
+
+
+def test_a_turn_ends_after_1_s_of_quiet_in_all():
+    assert round(STOP + echomuse.TURN_PAUSE_S, 2) == 1.0

@@ -21,11 +21,18 @@ def adapt_va_pipecat(text):
     old = "        action = self.protocol.client_action(data)\n"
     if text.count(old) != 1:
         raise ValueError("Upstream va_pipecat deserialize anchor changed")
-    text = text.replace(old, "        peer = echomuse.peer_context_frame(data) or echomuse.prompt_frame(data)\n        if peer is not None:\n            return peer\n" + old)
+    # A controller prompt opens a turn the way a wake does: the protocol state
+    # left by the previous conversation's "stop" (stop_requested) would
+    # otherwise mark the prompt's reply terminal, and the controller ends the
+    # session instead of listening for the answer (field 2026-11-15, 21:25:43:
+    # Claude's question was spoken and the session ended as it finished).
+    text = text.replace(old, "        peer = echomuse.peer_context_frame(data)\n        if peer is not None:\n            return peer\n"
+                        "        peer = echomuse.prompt_frame(data)\n        if peer is not None:\n"
+                        "            self.protocol.client_action('{\"type\": \"wake\"}')\n            self.protocol.prompted_at = time.monotonic()\n            return peer\n" + old)
     old = "from app.va_pipecat_protocol import VaPipecatProtocol\n"
     if text.count(old) != 1:
         raise ValueError("Upstream va_pipecat import anchor changed")
-    return text.replace(old, "from app import echomuse\n" + old)
+    return text.replace(old, "import time\n\nfrom app import echomuse\n" + old)
 
 
 def adapt(text):
@@ -75,7 +82,7 @@ def adapt(text):
         if _runtime_mode(flow) == "composed":
             flow.instructions += echomuse.composed_instructions(session_body["echomuse"], flow.language)
         else:
-            flow.instructions += "\\nFor EchoMuse: keep replies short. After you do what was asked, confirm in a few words and stop (for example: Light off.). Never end a reply with an offer or a question such as: Can I help with anything else? Is there anything else? Let me know if you need anything. Ask a question only when a required detail is missing, and then call EchoMuseRequestContinuation before asking one short clarification; never use it for optional follow-up. Use EchoMuse scheduler tools for timers, alarms and reminders; never claim a save without device acknowledgment. A clock time said with no day is its next occurrence: today if that time is still ahead, otherwise tomorrow. Never ask which day it is for. Call EchoMuseRequestContinuation only when you are about to ask for a detail you do not have; never in the same turn as a save or any other action, and never after a tool call has already done what was asked. For a bare stop — the word stop alone, or stop or pause said of the music with no device or room named — call EchoMuseStop once. It stops one thing: what is ringing first, otherwise this speaker's music, otherwise a running timer, and reports `stopped` and `left_running`. Report only what `stopped` lists, explain any reported errors, and never stop, pause or cancel anything listed in `left_running`: that is deliberate, and a second stop does the next thing. Only when `stopped` is empty and there are no errors, use homeassistant__GetLiveContext or equivalent to find a playing media_player in the speaker's area and call intent__HassMediaPause for only those active room players; if a Home Assistant timer in that area is active and a timer-cancel tool is available, cancel it. Never cancel future alarms or reminders. For a bare snooze, inspect EchoMuseList and snooze only the active ringing alert. Explicit room or device targets take precedence over this bare-stop behavior. For a bare play, resume or continue with no title, resume this speaker's own media player (the Home Assistant media unpause tool) and never call play_media. When asked for specific music, pass the title or artist as plain text to play_media; never write a Spotify URI or playlist ID yourself, only reuse one that a search returned. play_media with a title starts playback at once and its success means the music is playing, so never search first, verify afterwards or call it again for the same request. Never search for a generic word such as music to find something to resume; a bare play or resume is the media unpause tool. Use an area name exactly as GetLiveContext lists it, for example 'Living Room': never join its words with underscores or change its capitalisation. If a tool says an area does not exist, do not ask the user which area it is in; call GetLiveContext ONCE to read the real area names and try again. Device names work the same way: pass a device's name exactly as Home Assistant lists it, in the language it is listed in, whatever language the user spoke. The user saying lampa podłogowa means the device listed as Floor Lamp, so pass Floor Lamp; never translate a name into the user's language and never invent one. If you do not know the listed name, or a tool says no entity matched, call GetLiveContext and retry with the listed name of the device the user meant, instead of telling the user it was not found. Never call GetLiveContext more than twice in one turn total: if the second call still does not resolve the request, answer from what it returned, or tell the user what you could not find, rather than calling it again. A spoken volume number is a percentage whether or not the user says percent: 'volume 10' and 'set the volume to 10' mean volume_level 10, which is ten percent. Never read it as a number out of ten and never multiply it; pass the number you heard. For a bare volume change with no device or room named — 'volume 20', 'turn it up', 'turn the volume down' — call EchoMuseVolume with that percentage; it changes only this speaker. Never use a Home Assistant volume tool for a bare request like this: given only an area it can change every matching media player there, a TV included. Use a Home Assistant volume tool only when the user names a different device or room. Do not close any reply by offering more help. " + echomuse.timezone_rule(session_body["echomuse"]) + area_hint + lang_hint
+            flow.instructions += "\\nFor EchoMuse: keep replies short. After you do what was asked, confirm in a few words and stop (for example: Light off.). Never end a reply with an offer or a question such as: Can I help with anything else? Is there anything else? Let me know if you need anything. Ask a question only when a required detail is missing, and then call EchoMuseRequestContinuation before asking one short clarification; never use it for optional follow-up. Use EchoMuse scheduler tools for timers, alarms and reminders; never claim a save without device acknowledgment. A clock time said with no day is its next occurrence: today if that time is still ahead, otherwise tomorrow. Never ask which day it is for. Call EchoMuseRequestContinuation only when you are about to ask for a detail you do not have; never in the same turn as a save or any other action, and never after a tool call has already done what was asked. For a bare stop — the word stop alone, or stop or pause said of the music with no device or room named — call EchoMuseStop once. It stops one thing: what is ringing first, otherwise this speaker's music, otherwise a running timer, and reports `stopped` and `left_running`. Report only what `stopped` lists, explain any reported errors, and never stop, pause or cancel anything listed in `left_running`: that is deliberate, and a second stop does the next thing. When `stopped` is empty, the result may carry `area_pause`: Home Assistant has already been asked to pause what plays in this speaker's own room, and `home_assistant` is its answer. Report that answer in a few words (for example: Paused the music. or: Nothing is playing here.), and never look up or pause players in any other room for a bare stop. Only when `stopped` is empty, there are no errors and there is no `area_pause`, use homeassistant__GetLiveContext or equivalent to find a playing media_player in the speaker's area and call intent__HassMediaPause for only those active room players; if a Home Assistant timer in that area is active and a timer-cancel tool is available, cancel it. Never cancel future alarms or reminders. For a bare snooze, inspect EchoMuseList and snooze only the active ringing alert. Explicit room or device targets take precedence over this bare-stop behavior. For a bare play, resume or continue with no title, resume this speaker's own media player (the Home Assistant media unpause tool) and never call play_media. When asked for specific music, pass the title or artist as plain text to play_media; never write a Spotify URI or playlist ID yourself, only reuse one that a search returned. play_media with a title starts playback at once and its success means the music is playing, so never search first, verify afterwards or call it again for the same request. Never search for a generic word such as music to find something to resume; a bare play or resume is the media unpause tool. Use an area name exactly as GetLiveContext lists it, for example 'Living Room': never join its words with underscores or change its capitalisation. If a tool says an area does not exist, do not ask the user which area it is in; call GetLiveContext ONCE to read the real area names and try again. Device names work the same way: pass a device's name exactly as Home Assistant lists it, in the language it is listed in, whatever language the user spoke. The user saying lampa podłogowa means the device listed as Floor Lamp, so pass Floor Lamp; never translate a name into the user's language and never invent one. If you do not know the listed name, or a tool says no entity matched, call GetLiveContext and retry with the listed name of the device the user meant, instead of telling the user it was not found. Never call GetLiveContext more than twice in one turn total: if the second call still does not resolve the request, answer from what it returned, or tell the user what you could not find, rather than calling it again. A spoken volume number is a percentage whether or not the user says percent: 'volume 10' and 'set the volume to 10' mean volume_level 10, which is ten percent. Never read it as a number out of ten and never multiply it; pass the number you heard. For a bare volume change with no device or room named — 'volume 20', 'turn it up', 'turn the volume down' — call EchoMuseVolume with that percentage; it changes only this speaker. Never use a Home Assistant volume tool for a bare request like this: given only an area it can change every matching media player there, a TV included. Use a Home Assistant volume tool only when the user names a different device or room. Do not close any reply by offering more help. After confirming or answering, stop immediately. Never offer extra help, never explain how the system works (Claude, tasks, printing, this speaker), and never tack on a closing question unless you genuinely need a missing detail to proceed. Home device confirmations stay ultra-short; Claude replies may sound conversational. " + echomuse.timezone_rule(session_body["echomuse"]) + area_hint + lang_hint
     is_esphome_satellite''')
     replace('    local_tool_schemas = [schema for schema in [_web_search_tool_schema(config, flow)] if schema]\n    tools_schema = _merge_tools_schema(mcp_tools_schema, local_tool_schemas)\n    context_for_memory = None', '''    local_tool_schemas = [schema for schema in [_web_search_tool_schema(config, flow)] if schema]
     if session_body.get("echomuse") and session_body["transport"] == "va-pipecat":
@@ -107,7 +114,8 @@ def adapt(text):
         '''        """Do not count a normal long-lived session renewal as a rapid failure."""
 
         def register_function(self, function_name, handler, **kwargs):
-            super().register_function(function_name, heard_check.gated(self, handler), **kwargs)
+            super().register_function(function_name, heard_check.gated(self, echomuse.tool_running(
+                self, echomuse.stop_then_pause_area(self, function_name, handler))), **kwargs)
 
         async def _handle_msg_input_transcription(self, message):
             sc = getattr(message, "server_content", None)
@@ -129,6 +137,11 @@ def adapt(text):
         async def _handle_msg_model_turn(self, message):
             if getattr(self, "_em_drop_response", False) or getattr(self, "_em_turn_expired", False):
                 return
+            if echomuse.is_thought_only(message):
+                # Asked for only to move the response watch: passed on, Pipecat
+                # would mark the bot responding and keep them in the context.
+                echomuse.reply_thought(self)
+                return
             sc = getattr(message, "server_content", None)
             parts = getattr(getattr(sc, "model_turn", None), "parts", None) or []
             text = "".join(p.text for p in parts if getattr(p, "text", None) and not getattr(p, "thought", False))
@@ -141,6 +154,7 @@ def adapt(text):
             if getattr(self, "_em_drop_response", False) or getattr(self, "_em_turn_expired", False):
                 return
             heard_check.state_of(self).bot_text_out("")
+            echomuse.prompt_answered(self)
             await super()._handle_msg_turn_complete(message)
             await echomuse.answer_silent_tool_turn(self)
             await echomuse.flush_peer_context(self)
@@ -153,6 +167,7 @@ def adapt(text):
                 await echomuse.take_peer_context(self, frame)
                 return
             if echomuse.is_prompt(frame):
+                heard_check.state_of(self).prompted()
                 await echomuse.take_prompt(self, frame)
                 return
             await super().process_frame(frame, direction)
@@ -165,7 +180,7 @@ def adapt(text):
 
         async def _tool_result(self, tool_call_id, tool_name, tool_result_message):
             if not getattr(self, "_disconnecting", False) and getattr(self, "_session", None):
-                echomuse.reply_tool_result(self)
+                echomuse.reply_tool_result(self, tool_name, tool_result_message)
             await super()._tool_result(tool_call_id, tool_name, tool_result_message)
 ''',
     )
@@ -181,6 +196,7 @@ def adapt(text):
 
         if bridge and mcp_tools_schema:
             await bridge.register_tools_schema(mcp_tools_schema, llm)
+            heard_check.state_of(llm).set_hints(((session_body.get("echomuse") or {}).get("scheduler") or {}).get("hints"))
             if provider_kind == "gemini":
                 asyncio.create_task(heard_check.load_names(
                     heard_check.state_of(llm), bridge, mcp_tools_schema.standard_tools))
@@ -198,9 +214,25 @@ def adapt(text):
     )
     replace(
         '            await super()._handle_user_stopped_speaking(frame)\n',
-        '''            await super()._handle_user_stopped_speaking(frame)
+        '''            if (getattr(self, "_vad_disabled", False) and getattr(self, "_user_is_speaking", False)
+                    and not getattr(self, "_em_activity_open", False) and echomuse._live_ready(self)):
+                # The turn began while reconnecting and no audio has come since
+                # the session became ready: open it now so the end has a start.
+                await echomuse.send_user_audio(self, echomuse.EmptyAudio(), lambda frame: asyncio.sleep(0))
+            await super()._handle_user_stopped_speaking(frame)
+            echomuse.end_live_activity(self)
             self._em_drop_response = False
             echomuse.watch_response(self)
+
+        async def _handle_session_ready(self, session):
+            await super()._handle_session_ready(session)
+            # A controller prompt whose session was lost goes again now
+            # (echomuse.prompt_lost).
+            await echomuse.flush_prompt(self)
+            echomuse.arm_idle_renewal(self)
+
+        async def _send_user_audio(self, frame):
+            await echomuse.send_user_audio(self, frame, super()._send_user_audio)
 
         async def _handle_interruption(self):
             await echomuse.interrupt_live_response(self)
@@ -208,7 +240,10 @@ def adapt(text):
 
         async def _disconnect(self):
             echomuse.cancel_response_watch(self)
+            echomuse.cancel_idle_renewal(self)
+            echomuse.prompt_lost(self)
             self._em_interrupt_activity = False
+            self._em_activity_open = False
             await super()._disconnect()
 ''',
     )
@@ -216,9 +251,30 @@ def adapt(text):
         '        if bridge and mcp_tools_schema:\n            await bridge.register_tools_schema(mcp_tools_schema, llm)\n',
         '''        if provider_kind == "gemini":
             llm._em_response_watch_enabled = bool(session_body.get("echomuse"))
+            # A bare stop that finds nothing on the Echo pauses its own room
+            # (echomuse.stop_then_pause_area), never one the model picks.
+            llm._em_area = (session_body.get("echomuse") or {}).get("area")
+            llm._em_bridge = bridge
+            llm._em_pause_tool = next((t.name for t in (mcp_tools_schema.standard_tools if mcp_tools_schema else [])
+                                       if t.name.endswith("__HassMediaPause")), None)
         if bridge and mcp_tools_schema:
             await bridge.register_tools_schema(mcp_tools_schema, llm)
 ''',
+    )
+    # Gemini's thoughts tell a slow answer from a lost request
+    # (echomuse.reply_thought). They are swallowed in _handle_msg_model_turn
+    # above, never spoken, shown or kept in the context.
+    replace(
+        '''        "language": _runtime_language(flow, integration) or "en-US",
+    }
+    if _enabled_step(flow, "vad"):
+        settings_kwargs["vad"] = _gemini_vad(''',
+        '''        "language": _runtime_language(flow, integration) or "en-US",
+    }
+    from google.genai.types import ThinkingConfig
+    settings_kwargs["thinking"] = ThinkingConfig(include_thoughts=True)
+    if _enabled_step(flow, "vad"):
+        settings_kwargs["vad"] = _gemini_vad(''',
     )
     replace('local_turn_detection=bool(_enabled_step(flow, "vad")),', 'local_turn_detection=bool(_enabled_step(flow, "vad") or session_body.get("echomuse", {}).get("barge_in")),')
     # Pipecat defaults this to True, unlike Deepgram's API. Censoring STT
@@ -434,7 +490,7 @@ def adapt(text):
     # (echomuse.wake_tail_stop_strategy).
     replace(
         '                user_turn_strategies=UserTurnStrategies(\n                    stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=0.2)]',
-        '                user_turn_strategies=UserTurnStrategies(\n                    stop=[echomuse.wake_tail_stop_strategy(SpeechTimeoutUserTurnStopStrategy)(user_speech_timeout=0.2)]',
+        '                user_turn_strategies=UserTurnStrategies(\n                    stop=[echomuse.wake_tail_stop_strategy(SpeechTimeoutUserTurnStopStrategy)(user_speech_timeout=echomuse.TURN_PAUSE_S)]',
     )
 
     # Service settings already supply the full system instructions. Keeping
@@ -1298,11 +1354,35 @@ def build_ui(out_dir: Path) -> None:
 def adapt_protocol(protocol):
     old = 'phase_extra = {"terminal": True} if terminal else {"follow_up": True}'
     assert protocol.count(old) == 1
-    protocol = protocol.replace('    tool_start_pending: bool = False', '    tool_start_pending: bool = False\n    continuation_requested: bool = False')
-    protocol = protocol.replace('            self.tool_start_pending = False\n            return "wake"', '            self.tool_start_pending = False\n            self.continuation_requested = False\n            return "wake"')
+    protocol = protocol.replace('    tool_start_pending: bool = False', '    tool_start_pending: bool = False\n    continuation_requested: bool = False\n    prompted_at: float = 0.0')
+    protocol = protocol.replace('            self.tool_start_pending = False\n            return "wake"', '            self.tool_start_pending = False\n            self.continuation_requested = False\n            self.prompted_at = 0.0\n            return "wake"')
     protocol = protocol.replace('            self.tool_start_pending = False\n            return "stop"', '            self.tool_start_pending = False\n            self.continuation_requested = False\n            return "stop"')
     protocol = protocol.replace(old, 'phase_extra = {"terminal": True} if terminal else {"follow_up": True, "continuation_question": self.continuation_requested}')
-    protocol = protocol.replace('            self.active = not terminal\n            self.stop_requested = False', '            continuation_question = self.continuation_requested\n            self.continuation_requested = False\n            self.active = not terminal\n            self.stop_requested = False')
+    protocol = protocol.replace('            self.active = not terminal\n            self.stop_requested = False', '            continuation_question = self.continuation_requested or _asks_after_prompt(self.prompted_at, assistant_text)\n            self.continuation_requested = False\n            self.active = not terminal\n            self.stop_requested = False')
+    # Field 2026-11-16 19:05:44: in a conversation the controller opened to say
+    # a PC task's update (a Claude prompt), Gemini asked a follow-up without
+    # calling EchoMuseRequestContinuation, the session ended, and the user could
+    # not answer. Punctuation alone stays no reason to listen in an ordinary
+    # turn (test_continuation_requires_explicit_request_not_reply_punctuation:
+    # Gemini closes on questions it does not mean). Within PROMPT_QUESTION_S of
+    # a prompt the exchange IS a back-and-forth with Claude, so a reply that
+    # ends in a question mark opens the bounded turn stream, as the tool does.
+    assert protocol.count('import base64\n') == 1
+    protocol = protocol.replace('import base64\n', 'import base64\nimport time\n', 1)
+    anchor = '\n@dataclass'
+    assert anchor in protocol
+    at = protocol.index(anchor)
+    protocol = protocol[:at] + '''
+
+PROMPT_QUESTION_S = 180.0
+
+
+def _asks_after_prompt(prompted_at, text):
+    """A reply ending in a question, within PROMPT_QUESTION_S of a controller prompt."""
+    if not prompted_at or time.monotonic() - prompted_at > PROMPT_QUESTION_S:
+        return False
+    return (text or "").rstrip().rstrip("\\"'\u201d\u2019)").endswith("?")
+''' + protocol[at:]
     protocol = protocol.replace('phase_extra = {"terminal": True} if terminal else {"follow_up": True, "continuation_question": self.continuation_requested}', 'phase_extra = {"terminal": True} if terminal else {"follow_up": True, "continuation_question": continuation_question}')
     protocol = protocol.replace('self.phase_message("listening", follow_up=True)', 'self.phase_message("listening", follow_up=True, continuation_question=continuation_question)')
     anchor = '            return self.phase_message("listening")\n\n        if message_type in {"user-stopped-speaking", "vad-user-stopped-speaking"}:\n            return self.phase_message("thinking")'
@@ -1313,7 +1393,10 @@ def adapt_protocol(protocol):
     if protocol.count(anchor) != 1:
         raise ValueError("Upstream timeout event anchor changed")
     protocol = protocol.replace(anchor, '''        if message_type == "echomuse-response-timeout":
-            return self.error_message("response_timeout", "The response timed out", recoverable=False)
+            # `acted`: a tool succeeded this turn, so the controller says it
+            # was done instead of that the response timed out.
+            return self.error_message("response_timeout_acted" if message.get("acted") else "response_timeout",
+                                      "The response timed out", recoverable=False)
 
 ''' + anchor)
     # RTVI's error message says whether the pipeline can go on (`fatal`); the

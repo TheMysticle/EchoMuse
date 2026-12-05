@@ -41,6 +41,7 @@ import unicodedata
 from loguru import logger
 
 # Tools that only read. A misheard read costs a wrong answer, not a vacuum run.
+# An external bridge's tools say for themselves which only read (Hints, below).
 READ_ONLY = re.compile(
     r"(GetLiveContext|GetDateTime|EchoMuseList|search_media|RequestContinuation|get_weather|web_search)$")
 
@@ -82,7 +83,11 @@ STEMS = {
     "lazienk": "bathroom", "korytarz": "corridor", "przedpok": "corridor",
     "swiatl": "light lights", "swiatel": "light lights", "lamp": "lamp light",
     "stojac": "floor standing", "podlog": "floor", "telewiz": "tv", "odkurz": "vacuum", "sprzat": "clean",
-    "posprzat": "clean", "komputer": "computer pc", "film": "movie", "kino": "movie",
+    "posprzat": "clean", "komputer": "computer pc",
+    # Email in Polish: poczta/poczcie/poczty, mail/maila/maile/mailu, mejl..., e-mail.
+    "poczt": "email", "poczc": "email", "mail": "email", "mejl": "email", "wiadomosc": "email", "film": "movie", "kino": "movie",
+    # Notifications (em_notify): "jakie mam powiadomienia", "co mnie ominęło".
+    "powiadom": "notification notifications", "ominel": "missed", "omine": "missed",
     "noc": "night", "nocn": "night", "pogod": "weather", "klimatyz": "ac climate",
     "termostat": "thermostat", "nawilz": "humidifier", "budzik": "alarm", "minutnik": "timer",
     "przypom": "reminder", "glosn": "volume", "ciszej": "volume", "pauz": "pause",
@@ -138,11 +143,15 @@ INTENT_WORDS = {
     # A time alone is not a request for an alarm: "wyłączyłabym go po 10
     # minutach", said of a film, set a 10-minute timer.
     "schedule": "alarm alarms timer timers reminder reminders remind wake snooze",
-    "light": "light lights lamp lamps brightness bright brighter dim dimmer percent colour color "
+    "light": "light lights lamp lamps brightness bright brighter brighten dim dimmer jasniej ciemniej rozjasnij przyciemnij percent colour color "
              "red green blue yellow white warm cold cool purple pink orange",
     "climate": "temperature degrees heat heating cool cooling ac warm cold thermostat humidity",
     "vacuum": "vacuum clean hoover robot dock base",
     "broadcast": "broadcast announce tell everyone",
+    # The ring pulses yellow while a notification waits, so "why is it yellow"
+    # is a request for them too.
+    "notify": "notification notifications notify alert alerts missed miss pending waiting yellow flagged urgent "
+              "clear dismiss read tell light ring przeczytaj wyczysc skasuj zolty zolto swieci czemu dlaczego",
 }
 
 # HassTurnOn/Off act on whatever matches, an area alone included, so the
@@ -184,7 +193,7 @@ def words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", fold(text))
 
 
-def heard_words(transcript: str) -> set[str]:
+def heard_words(transcript: str, extra_stems: dict | None = None) -> set[str]:
     """The transcript's words plus the English each Polish stem stands for.
 
     A stem of four letters or more also counts INSIDE a word, because Gemini's
@@ -195,9 +204,10 @@ def heard_words(transcript: str) -> set[str]:
     middle of an unrelated word ("radiator", "dokładnie") does not count.
     """
     out = set()
+    stems = {**STEMS, **extra_stems} if extra_stems else STEMS
     for w in words(transcript):
         out.add(w)
-        for stem, en in STEMS.items():
+        for stem, en in stems.items():
             if w.startswith(stem) or (len(stem) >= 4 and 0 <= len(w) - w.rfind(stem) - len(stem) <= 3
                                       and stem in w):
                 out.update(en.split())
@@ -228,12 +238,61 @@ def word_heard(word: str, heard: set[str]) -> bool:
     return False
 
 
+# Words that say nothing about WHAT a call is for, when a call's arguments are
+# compared with the transcript (echoes()) or its own name is (tool_named()).
+FILLER = GENERIC | {
+    "for", "with", "it", "its", "is", "be", "this", "that", "and", "or", "but", "can", "could", "should",
+    "would", "will", "me", "you", "what", "how", "do", "does", "make", "made", "get", "give", "want",
+    "need", "some", "any", "all", "one", "new", "now", "then", "there", "here", "about", "from", "into",
+    "just", "also", "very", "really", "like", "nie", "jest", "to", "na", "do", "sie", "mi", "za", "ze",
+}
+TOOL_FILLER = FILLER | {
+    "hass", "echomuse", "intent", "script", "start", "stop", "list", "action", "create", "status",
+    "reply", "cancel", "entry", "entries", "search", "check", "request", "update", "delete", "remove",
+}
+
+
+def content(text: str) -> list[str]:
+    seen = []
+    for w in words(text):
+        if len(w) >= 3 and w not in FILLER and w not in seen:
+            seen.append(w)
+    return seen
+
+
+def echoes(args: dict, heard: set[str]) -> bool:
+    """The call's own words were said: most of them, and at least two.
+
+    Gemini fills a tool's arguments from what it heard. On a real request they
+    repeat the transcript ("Coffee Tamper Print" for "...3D print a coffee
+    tamper..."); on a false wake they are its guesses, which the transcript does
+    not hold. Checked only after the family rules, so it never lets through a
+    device named without a request to it.
+    """
+    values = []
+    for v in args.values():
+        values.extend(x for x in (v if isinstance(v, list) else [v]) if isinstance(x, str))
+    ws = content(" ".join(values))
+    if len(ws) < 2:
+        return False
+    hit = sum(word_heard(w, heard) for w in ws)
+    return hit >= 2 and hit >= 0.6 * len(ws)
+
+
+def tool_named(tool: str, heard: set[str]) -> bool:
+    """A distinctive word of the tool's own name was said ("Claude" for ClaudeStart)."""
+    short = tool.rsplit("__", 1)[-1]
+    parts = re.findall(r"[A-Z]?[a-z]+|[a-z]+", short.replace("_", " "))
+    return any(word_heard(w.lower(), heard) for w in parts
+               if len(w) >= 4 and w.lower() not in TOOL_FILLER)
+
+
 class Heard(set):
     """heard_words(), plus the transcript run together, for names whose
     spacing the two sides disagree on: "kitchen W LED" against "kitchen WLED"."""
 
-    def __init__(self, transcript: str):
-        super().__init__(heard_words(transcript))
+    def __init__(self, transcript: str, extra_stems: dict | None = None):
+        super().__init__(heard_words(transcript, extra_stems))
         self.joined = "".join(words(transcript))
         self.tokens = words(transcript)
 
@@ -297,7 +356,12 @@ def phrase_heard(phrase: str, heard: set[str]) -> bool:
 
 
 # The longest utterance read as a bare command to a named device (below).
-SHORT_COMMAND_WORDS = 6
+# Raised from 6 to 10 on 2026-12-04: "could you put the lamp in the living
+# room on please" lost its verb and was refused. Past the old six words a
+# question is still chatter ("Did you see the floor lamp in the living room
+# fell over again yesterday?" must not switch it off).
+SHORT_COMMAND_WORDS = 10
+SHORT_QUESTION_WORDS = 6
 
 
 def named_command(args: dict, transcript: str, heard: set[str], names: "Names") -> bool:
@@ -306,14 +370,17 @@ def named_command(args: dict, transcript: str, heard: set[str], names: "Names") 
     Stands in for the on/off verb, which is the word Gemini's transcriber loses
     most: it is said first, straight after the wake word, and in Polish it came
     back as "Wunsch" and "front" while Gemini itself acted on it correctly
-    (2026-11-03, the floor lamp refused twice). Six words or fewer, and either
+    (2026-11-03, the floor lamp refused twice). Ten words or fewer (six for a question), and either
     every word of an entity Home Assistant knows ("lampę podłogową",
     "komputer"), or a room AND what to switch in it ("światło w salonie").
     A room alone is still not a request: "Kommst du jetzt in Salon ja" named
     the living room and asked nothing, and "Internal kitchen master" named no
     entity, so both are still refused.
     """
-    if len(words(transcript)) > SHORT_COMMAND_WORDS:
+    n_words = len(words(transcript))
+    if n_words > SHORT_COMMAND_WORDS:
+        return False
+    if n_words > SHORT_QUESTION_WORDS and transcript.rstrip().endswith("?"):
         return False
     name = args.get("name")
     if isinstance(name, str) and name.strip():
@@ -361,20 +428,98 @@ class Names:
         return self.areas.get(" ".join(words(name)), [name])
 
 
-def request_said(short: str, fam: str | None, transcript: str, heard: set[str]) -> bool:
+# --- an external bridge's own rules ------------------------------------------
+
+BRIDGE_FAMILY = "bridge:"
+
+
+class Hints:
+    """What an external bridge declared about its tools (the controller's em_claude_bridge,
+    sent as X-EchoMuse-Tool-Hints and checked by echomuse.tool_hints).
+
+    Per tool: `read_only` (always) or `read_only_when` (argument -> values that only read)
+    pass without words; `family` names a word list of the bridge's own (`families`), kept
+    apart from INTENT_WORDS as "bridge:<name>"; `prompt_answer` passes right after the
+    bridge's update was said here and the user answered (the answer names nothing);
+    `consent_words` must still be said for such a call; `follow_up` makes the next turn an
+    answer to this one; `name_ok` lets a word of the tool's name count as the request.
+    `stems` add to STEMS for the bridge's own names. Unknown tools have no hints, so a call
+    of one is judged as any tool no family knows.
+    """
+
+    def __init__(self, data: dict | None = None):
+        data = data if isinstance(data, dict) else {}
+        tools = data.get("tools")
+        self.tools = {k: v for k, v in tools.items() if isinstance(v, dict)} if isinstance(tools, dict) else {}
+        families = data.get("families")
+        self.families = ({k: set(str(v).split()) for k, v in families.items()}
+                         if isinstance(families, dict) else {})
+        stems = data.get("stems")
+        self.stems = {str(k): str(v) for k, v in stems.items()} if isinstance(stems, dict) else {}
+
+    def of(self, tool: str) -> dict:
+        return self.tools.get(tool.rsplit("__", 1)[-1], {})
+
+    def family(self, tool: str) -> str | None:
+        fam = self.of(tool).get("family")
+        return BRIDGE_FAMILY + fam if isinstance(fam, str) and fam in self.families else None
+
+    def words(self, fam: str) -> set[str]:
+        return self.families.get(fam[len(BRIDGE_FAMILY):], set())
+
+    def read_only(self, tool: str, args: dict | None = None) -> bool:
+        hint = self.of(tool)
+        if hint.get("read_only") is True:
+            return True
+        when = hint.get("read_only_when")
+        if isinstance(when, dict) and args:
+            return any(isinstance(v, list) and args.get(k) in v for k, v in when.items())
+        return False
+
+    def prompt_answer(self, tool: str) -> bool:
+        return self.of(tool).get("prompt_answer") is True
+
+    def consent_words(self, tool: str) -> frozenset:
+        got = self.of(tool).get("consent_words")
+        return frozenset(w for w in got if isinstance(w, str)) if isinstance(got, list) else frozenset()
+
+    def follow_up(self, tool: str) -> bool:
+        return self.of(tool).get("follow_up") is True
+
+    def name_ok(self, tool: str) -> bool:
+        return self.of(tool).get("name_ok") is True
+
+
+NO_HINTS = Hints()
+
+
+def intent_words(fam: str, hints: Hints = NO_HINTS) -> set[str]:
+    if fam.startswith(BRIDGE_FAMILY):
+        return hints.words(fam)
+    return set(INTENT_WORDS[fam].split())
+
+
+def request_said(short: str, fam: str | None, transcript: str, heard: set[str], hints: Hints = NO_HINTS) -> bool:
     """Whether the words ask for this kind of action, whatever its target."""
     if short in ("HassTurnOn", "HassTurnOff"):
         return on_off_said(transcript)
     if fam:
-        return bool(heard & set(INTENT_WORDS[fam].split())
+        return bool(heard & intent_words(fam, hints)
                     or (fam in NUMBER_FAMILIES and NUMBER.search(transcript)))
     return False
 
 
-def family(tool: str) -> str | None:
+def family(tool: str, hints: Hints = NO_HINTS) -> str | None:
     t = tool.rsplit("__", 1)[-1]
+    # An external bridge's tools carry their own family (Hints). Refused on 2026-11-15 as
+    # "no target was said" with "Ask Claude to 3D print a coffee tamper" heard, because no
+    # family knew them.
+    if fam := hints.family(t):
+        return fam
     if t == "EchoMuseStop":
         return "stop"
+    if t == "EchoMuseNotifications":
+        return "notify"
     if t == "EchoMuseVolume":
         return "volume"
     if t.startswith("EchoMuse") or "Timer" in t:
@@ -392,12 +537,18 @@ def family(tool: str) -> str | None:
     return None
 
 
-def check(tool: str, args: dict, transcript: str, names: Names | None = None) -> tuple[bool, str]:
+def check(tool: str, args: dict, transcript: str, names: Names | None = None,
+          hints: Hints = NO_HINTS) -> tuple[bool, str]:
     """(allowed, reason) for one call, given what the user said this turn."""
     names = names or Names()
-    if READ_ONLY.search(tool):
+    if READ_ONLY.search(tool) or hints.read_only(tool):
         return True, "read-only"
-    heard = Heard(transcript)
+    # A bridge tool that only reads with these arguments: a follow-up about what it read
+    # rarely names it ("what else was in the report?", refused as no words of its family
+    # once the report was over three minutes old, 2026-11-17).
+    if hints.read_only(tool, args):
+        return True, "reads only"
+    heard = Heard(transcript, hints.stems)
     if not heard:
         return False, "nothing was transcribed"
     short = tool.rsplit("__", 1)[-1]
@@ -407,7 +558,7 @@ def check(tool: str, args: dict, transcript: str, names: Names | None = None) ->
         if any(phrase_heard(n, heard) for n in cands):
             return True, "script name heard"
         return False, f"none of {cands} was said"
-    fam = family(tool)
+    fam = family(tool, hints)
     if (short in ("HassTurnOn", "HassTurnOff") and not on_off_said(transcript)
             and not named_command(args, transcript, heard, names)):
         return False, "no on/off request was said"
@@ -421,14 +572,14 @@ def check(tool: str, args: dict, transcript: str, names: Names | None = None) ->
         cands = names.entity(name)
         if any(phrase_heard(n, heard) for n in cands):
             return True, f"'{name}' heard"
-        if (fam != "stop" and request_said(short, fam, transcript, heard)
+        if (fam != "stop" and request_said(short, fam, transcript, heard, hints)
                 and any(name_sounds_heard(n, heard) for n in cands)):
             return True, f"'{name}' sounds like the heard name"
         # People say part of a name: "the fan" for Ceiling Fan, "rolety" for
         # Living Room Blinds, "kolor lampy" for Floor Lamp. Part of it is
         # enough once the request itself was said; which device of several
         # was meant is Home Assistant's to resolve, not this check's.
-        if request_said(short, fam, transcript, heard) and any(
+        if request_said(short, fam, transcript, heard, hints) and any(
                 word_heard(t, heard) for n in cands for t in words(n)
                 if t not in GENERIC and len(t) >= 3):
             return True, f"part of '{name}' heard with the request"
@@ -444,7 +595,7 @@ def check(tool: str, args: dict, transcript: str, names: Names | None = None) ->
         return ((True, "query heard") if media_title_heard(q, transcript)
                 else (False, f"'{q}' was not said"))
     if fam:
-        if heard & set(INTENT_WORDS[fam].split()) or (fam in NUMBER_FAMILIES and NUMBER.search(transcript)):
+        if heard & intent_words(fam, hints) or (fam in NUMBER_FAMILIES and NUMBER.search(transcript)):
             return True, f"{fam} request heard"
     area = args.get("area")
     if isinstance(area, str) and area.strip():
@@ -455,6 +606,13 @@ def check(tool: str, args: dict, transcript: str, names: Names | None = None) ->
         vals = [vals] if isinstance(vals, str) else vals
         if any(word_heard(str(v), heard) or (v == "light" and heard & {"lights", "lamp", "lamps"}) for v in vals):
             return True, f"{key} heard"
+    # Before refusing: a call that repeats what was said, or a tool the user
+    # named. Without these every tool no rule knew was refused ("no target was
+    # said"), the bridge's tools included (2026-11-15).
+    if echoes(args, heard):
+        return True, "the call repeats what was said"
+    if (fam is None or hints.name_ok(tool)) and tool_named(tool, heard):
+        return True, "the tool was named"
     if fam:
         return False, f"no {fam} words were said"
     return False, "no target was said"
@@ -542,6 +700,29 @@ async def load_names(state: "HeardState", bridge, tools) -> None:
 # every turn of it: "set an alarm" / when? / "10am" / which day? / "tomorrow"
 # was refused when only the last turn before the answer counted (2026-11-02).
 FOLLOW_UP_SECONDS = 30.0
+# An answer to a question an external bridge asked through this speaker (the
+# controller's prompt session) names nothing ("PETG, about five centimetres"),
+# so a tool it marks `prompt_answer` passes for this long after such a question arrived, once the
+# user has said something since it. Before that the answer cannot exist: the
+# Echo's microphone stays closed until the update has been said. On 2026-11-22
+# at 13:34:42 Gemini called ClaudeReply 2 s after a task's "done" update
+# arrived, before saying a word, with the update itself as the "answer"; Claude
+# ran again and the user heard the same report twice. Every non-read-only call
+# in that gap is now refused (PROMPT_UNANSWERED).
+PROMPT_ANSWER_SECONDS = 180.0
+# The shorter carry for a reply that invites an answer without a "?": "Tell
+# me what to change." after a task report, or anything said after a Claude or
+# notification tool turn. The answer that follows ("make the intro shorter")
+# names nothing, and was judged alone when only a "?" carried the request
+# (2026-12-04).
+SOFT_FOLLOW_UP_SECONDS = 20.0
+# A bot reply that asks for an answer though it ends in a full stop.
+INVITES_ANSWER = re.compile(
+    r"\b(tell me|let me know|which one|what (?:should|would|do)|should i|do you want|would you like|"
+    r"want me to|say (?:yes|which|the)|your call|up to you|powiedz|daj znac|ktor[aey]|czy chcesz)\b",
+    re.IGNORECASE)
+# Tools whose turn is usually followed by an answer to it (and a bridge's marked `follow_up`).
+FOLLOW_UP_TOOLS = ("EchoMuseNotifications",)
 # How long a call waits for a transcript that has not arrived at all. Never
 # reached in the 54 measured sessions.
 EVIDENCE_WAIT_SECONDS = 0.5
@@ -552,11 +733,39 @@ class HeardState:
         self.turn = ""
         self.previous = ""
         self.previous_at = 0.0
+        self.previous_for = FOLLOW_UP_SECONDS
+        self.tool_turn = False
         self.bot_since_user = False
         self.bot_text = ""
         self.asked = False
         self.awaiting = False
+        self.prompted_at = 0.0
+        self.prompt_answered = False
         self.names = Names()
+        self.hints = NO_HINTS
+
+    def set_hints(self, data: dict | None) -> None:
+        """The external bridge's hints for this session (echomuse.tool_hints)."""
+        self.hints = Hints(data) if data else NO_HINTS
+
+    def read_only(self, tool: str, args: dict | None = None) -> bool:
+        return bool(READ_ONLY.search(tool)) or self.hints.read_only(tool, args)
+
+    def prompted(self) -> None:
+        """The controller had a bridge's question or report said here (echomuse.take_prompt)."""
+        self.prompted_at = time.monotonic()
+        self.prompt_answered = False
+
+    def _in_prompt_window(self) -> bool:
+        return self.prompted_at > 0 and time.monotonic() - self.prompted_at < PROMPT_ANSWER_SECONDS
+
+    def answering_prompt(self) -> bool:
+        """The user has spoken since the bridge's question or report was said here."""
+        return self._in_prompt_window() and self.prompt_answered
+
+    def awaiting_prompt_answer(self) -> bool:
+        """The bridge's update was handed to the model and the user has said nothing since."""
+        return self._in_prompt_window() and not self.prompt_answered
 
     def user_started(self) -> None:
         """The user began a new turn; its transcript is still to come.
@@ -577,26 +786,36 @@ class HeardState:
         """
         self.asked = True
 
+    def tool_called(self, tool: str) -> None:
+        """A bridge or notification tool ran this model turn: an answer to it may follow."""
+        if tool.rsplit("__", 1)[-1].startswith(FOLLOW_UP_TOOLS) or self.hints.follow_up(tool):
+            self.tool_turn = True
+
     def user_text(self, text: str) -> None:
         if self.bot_since_user:
             asked = self.asked or self.bot_text.rstrip().endswith("?")
-            if asked:
+            soft = not asked and (self.tool_turn or bool(INVITES_ANSWER.search(self.bot_text)))
+            if asked or soft:
                 now = time.monotonic()
-                chain = self.previous if now - self.previous_at < FOLLOW_UP_SECONDS else ""
+                chain = self.previous if now - self.previous_at < self.previous_for else ""
                 self.previous = (chain + " " + self.turn).strip()
                 self.previous_at = now
+                self.previous_for = FOLLOW_UP_SECONDS if asked else SOFT_FOLLOW_UP_SECONDS
             else:
                 self.previous, self.previous_at = "", 0.0
             self.turn, self.bot_text, self.bot_since_user, self.asked = "", "", False, False
+            self.tool_turn = False
         self.turn += text
         self.awaiting = False
+        if text.strip():
+            self.prompt_answered = True
 
     def bot_text_out(self, text: str) -> None:
         self.bot_since_user = True
         self.bot_text += text
 
     def transcript(self) -> str:
-        if self.previous and time.monotonic() - self.previous_at < FOLLOW_UP_SECONDS:
+        if self.previous and time.monotonic() - self.previous_at < self.previous_for:
             return self.previous + " " + self.turn
         return self.turn
 
@@ -618,9 +837,24 @@ def state_of(service) -> HeardState:
     return state
 
 
+PROMPT_UNANSWERED = ("Not done: the user has not answered yet. Say the update to them first and wait; "
+                     "call a tool only with what they then actually say.")
+
 REFUSAL = ("Not done: the user's words did not ask for this ({why}). Do not retry it and do "
            "not try another tool for it. If the user was talking to you, say only that you did "
            "not catch that; otherwise say nothing.")
+# When the user plainly spoke to the Echo (several words this turn), "otherwise
+# say nothing" let the model choose silence, and an Echo that says nothing
+# after a real request looks broken (2026-12-04). Silence stays for an empty
+# or one-word (noise) transcript.
+REFUSAL_SPOKEN = ("Not done: the user's words did not ask for this ({why}). Do not retry it and "
+                  "do not try another tool for it. Briefly say you didn't quite catch that and ask "
+                  "them to say it again.")
+
+
+def refusal(why: str, transcript: str) -> str:
+    """The refusal text for a call judged on these words."""
+    return (REFUSAL_SPOKEN if len(words(transcript)) >= 2 else REFUSAL).format(why=why)
 
 
 def gated(service, handler):
@@ -636,9 +870,10 @@ def gated(service, handler):
         tool = params.function_name or ""
         if tool == "EchoMuseRequestContinuation":
             state_of(service).question_asked()
-        if READ_ONLY.search(tool) and not tool.endswith("GetDateTime"):
-            return await handler(params)
+        state_of(service).tool_called(tool)
         state = state_of(service)
+        if state.read_only(tool) and not tool.endswith("GetDateTime"):
+            return await handler(params)
         # Waits only while this turn has no words at all (EVIDENCE_WAIT_SECONDS),
         # which for a real question has already passed by the time the model
         # calls a tool: the words arrive before the call.
@@ -648,16 +883,33 @@ def gated(service, handler):
                 return await handler(params)
             why = "nothing was transcribed" if not transcript.strip() else "no time or date was asked for"
             logger.info("Heard check refused {}: {} (heard {!r})", tool, why, transcript)
-            await params.result_callback({"error": "not_heard", "message": REFUSAL.format(why=why)})
+            await params.result_callback({"error": "not_heard", "message": refusal(why, transcript)})
             return
         if getattr(service, "_em_turn_expired", False):
             await params.result_callback({"error": "response_timeout"})
             return
-        ok, why = check(tool, dict(params.arguments or {}), transcript, state.names)
+        # The bridge's update is being said and the user has not spoken since
+        # (PROMPT_ANSWER_SECONDS): whatever this call carries, it is not theirs.
+        if state.awaiting_prompt_answer():
+            logger.info("Heard check refused {}: called before the user answered the bridge's update", tool)
+            await params.result_callback({"error": "not_heard", "message": PROMPT_UNANSWERED})
+            return
+        # Right after the Echo said a bridge's question or report, the answer names
+        # nothing of it ("yes, PETG", "draft a reply to that one", "show it",
+        # "cancel that"): the bridge's `prompt_answer` tools pass. One with
+        # `consent_words` (a 3D print) still needs one of them said, so that
+        # background noise never starts it.
+        if state.answering_prompt():
+            consent = state.hints.consent_words(tool)
+            if consent and set(words(state.turn)) & consent:
+                return await handler(params)
+            if not consent and state.hints.prompt_answer(tool):
+                return await handler(params)
+        ok, why = check(tool, dict(params.arguments or {}), transcript, state.names, state.hints)
         if ok:
             return await handler(params)
         logger.info("Heard check refused {} {}: {} (heard {!r})",
                     tool, dict(params.arguments or {}), why, transcript)
-        await params.result_callback({"error": "not_heard", "message": REFUSAL.format(why=why)})
+        await params.result_callback({"error": "not_heard", "message": refusal(why, transcript)})
 
     return gate

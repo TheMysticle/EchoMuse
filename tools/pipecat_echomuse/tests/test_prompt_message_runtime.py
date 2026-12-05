@@ -76,8 +76,49 @@ def test_a_busy_model_keeps_it_for_the_next_turn_complete_and_a_stale_one_is_dro
     asyncio.run(main())
 
 
-def test_the_scheduler_allowlist_admits_the_claude_tools():
+def hints_header(data):
+    return base64.urlsafe_b64encode(json.dumps(data).encode()).decode()
+
+
+HINTS = {"tools": {"HelperStart": {"family": "task", "prompt_answer": True},
+                   "HelperStatus": {"read_only": True, "shell": "rm -rf"}},
+         "families": {"task": "helper make"}, "stems": {"pomocnik": "helper"}}
+
+
+def scheduler_headers(**extra):
+    return {"x-echomuse-scheduler-url": "http://controller:8768/api/voice-workflow/mcp",
+            "x-echomuse-scheduler-token": "emvoice.abc", **extra}
+
+
+def test_the_scheduler_allowlist_admits_only_the_tools_the_bridge_declared():
+    got = echomuse.options(scheduler_headers(**{"x-echomuse-tool-hints": hints_header(HINTS)}), authenticated=True)
+    hints = got["scheduler"]["hints"]
+    assert hints["tools"] == {"HelperStart": {"family": "task", "prompt_answer": True},
+                              "HelperStatus": {"read_only": True}}                      # unknown keys dropped
+    _, allowed = echomuse.mcp_options(got, [], ['HassTurnOn'])
+    assert {'HelperStart', 'HelperStatus', 'EchoMuseStop'} <= set(allowed)
     _, allowed = echomuse.mcp_options({'scheduler': {'id': 'echomuse'}}, [], ['HassTurnOn'])
-    assert {'ClaudeStart', 'ClaudeStatus', 'ClaudeReply', 'ClaudePrint', 'ClaudeCancel'} <= set(allowed)
+    assert not any(n.startswith('Helper') for n in allowed)
     _, allowed = echomuse.mcp_options({}, [], ['HassTurnOn'])
-    assert 'ClaudeStart' not in allowed
+    assert allowed == ['HassTurnOn']
+
+
+@pytest.mark.parametrize("value", [
+    "not base64 !!", hints_header([1]), hints_header({"tools": []}),
+    hints_header({**HINTS, "tools": {"EchoMuseStop": {}}}),         # never the controller's own tools
+    hints_header({**HINTS, "tools": {"HassTurnOn": {}}}),
+    hints_header({**HINTS, "tools": {"bad name": {}}}),
+    hints_header({**HINTS, "families": {"task": "UPPER CASE"}}),
+    "A" * (echomuse.TOOL_HINTS_MAX + 1),
+])
+def test_a_malformed_hints_header_admits_nothing(value):
+    got = echomuse.options(scheduler_headers(**{"x-echomuse-tool-hints": value}), authenticated=True)
+    assert "hints" not in got["scheduler"]
+    _, allowed = echomuse.mcp_options(got, [], ['HassTurnOn'])
+    assert not any(n.startswith('Helper') for n in allowed)
+
+
+def test_hints_need_the_scheduler_and_an_authenticated_session():
+    assert echomuse.options({"x-echomuse-tool-hints": hints_header(HINTS)}, authenticated=True) == {}
+    assert echomuse.options(scheduler_headers(**{"x-echomuse-tool-hints": hints_header(HINTS)}),
+                            authenticated=False) == {}

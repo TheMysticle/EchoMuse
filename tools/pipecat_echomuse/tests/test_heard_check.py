@@ -30,6 +30,29 @@ NAMES = hc.Names(
 
 MCP = "assist__"
 
+# An external bridge, as the controller hands it over (em_claude_bridge.addon_hints): a stand-in.
+# The real bridge's tools are tested against this module in the bridge's own repository.
+HINTS_DATA = {
+    "tools": {
+        "HelperStart": {"family": "task", "prompt_answer": True, "follow_up": True, "name_ok": True},
+        "HelperReply": {"family": "task", "prompt_answer": True, "follow_up": True, "name_ok": True},
+        "HelperCancel": {"family": "task", "prompt_answer": True, "follow_up": True, "name_ok": True},
+        "HelperStatus": {"read_only": True, "follow_up": True},
+        "HelperShow": {"family": "screen", "prompt_answer": True},
+        "HelperPrint": {"family": "printer", "consent_words": ["yes", "yeah", "start", "print", "go", "tak", "drukuj"]},
+        "HelperMail": {"family": "task", "read_only_when": {"action": ["find", "report"]}, "name_ok": True},
+        "HelperList": {"family": "list", "read_only_when": {"action": ["list"]}},
+    },
+    "families": {
+        "task": "helper computer make design build write reply draft email zrob zaprojektuj napisz",
+        "screen": "tv screen telewizor",
+        "printer": "print printer printing drukarka",
+        "list": "shopping list buy bought add need got lista zakupy dodaj",
+    },
+    "stems": {"pomocnik": "helper"},
+}
+HINTS = hc.Hints(HINTS_DATA)
+
 COMMANDS = [
     ("Turn on Kitchen Master", "intent__HassTurnOn", {"name": "Kitchen Master"}),
     ("Turn on the kitchen lights", "intent__HassTurnOn", {"name": "Kitchen Master"}),
@@ -247,6 +270,36 @@ def test_the_gate_runs_a_heard_call_and_refuses_an_unheard_one():
     asyncio.run(run())
     assert ran == [MCP + "homeassistant__GetLiveContext", MCP + "script__vacuum_clean_kitchen"]
     assert len(results) == 1 and results[0]["error"] == "not_heard"
+
+
+def test_a_reply_before_the_user_answered_a_bridge_update_is_refused():
+    """2026-11-22 13:34:42: Gemini sent the "done" report itself back as a reply to the task
+    2 s after it arrived, before speaking; the user heard the answer twice."""
+    ran, results = [], []
+
+    async def handler(params):
+        ran.append(params.function_name)
+
+    service = SimpleNamespace()
+    gate = hc.gated(service, handler)
+    state = hc.state_of(service)
+    state.set_hints(HINTS_DATA)
+    reply = {"task_id": "review-script-f0fb", "text": "Report that everything was checked again"}
+
+    async def run():
+        state.user_text("Tell the helper to check everything again")  # the earlier turn
+        state.prompted()                                              # the "done" update
+        await gate(_params(MCP + "HelperReply", reply, results))
+        await gate(_params(MCP + "HelperStart", {"title": "x", "request": "x"}, results))
+        await gate(_params(MCP + "HelperStatus", {}, results))         # reads still pass
+        state.bot_text_out("I checked everything again. Any changes?")
+        state.user_text("Yes, make the intro shorter")
+        await gate(_params(MCP + "HelperReply", {"task_id": "review-script-f0fb",
+                                                 "text": "make the intro shorter"}, results))
+    asyncio.run(run())
+    assert ran == [MCP + "HelperStatus", MCP + "HelperReply"]
+    assert [r["error"] for r in results] == ["not_heard", "not_heard"]
+    assert results[0]["message"] == hc.PROMPT_UNANSWERED
 
 
 def test_the_gate_waits_briefly_for_a_transcript_still_on_its_way():
@@ -577,3 +630,187 @@ def test_get_date_time_with_words_already_heard_does_not_wait():
         await gate(_params(MCP + 'homeassistant__GetDateTime', {}, []))
         return loop.time() - start
     assert asyncio.run(run()) < 0.05
+
+
+# ----- an external bridge's tools, judged by its own hints (2026-11-15: a task refused twice) ----
+
+@pytest.mark.parametrize("tool, args, heard", [
+    ("HelperStart", {"title": "Shelf Bracket", "request": "a bracket"}, "Ask the helper to make a shelf bracket."),
+    ("HelperStart", {"title": "x", "request": "x"}, "Have my computer design a phone holder."),
+    ("HelperStart", {"title": "x", "request": "a knob"}, "Zaprojektuj gałkę do szafki."),
+    ("HelperStart", {"title": "x", "request": "x"}, "Poproś pomocnika o gałkę."),        # the bridge's own stem
+    ("HelperCancel", {"task_id": "t-1"}, "Tell the helper to cancel that."),
+    ("HelperPrint", {"action": "start"}, "Start the print."),
+    ("HelperShow", {}, "Show it on the TV."),
+    ("HelperShow", {}, "Pokaż to na telewizorze."),
+    ("HelperStatus", {}, "anything at all"),                           # read_only
+    ("HelperMail", {"action": "report"}, "What else was in it?"),       # read_only_when
+    ("HelperMail", {"action": "find", "query": "the parcel"}, "Tell me more about that one."),
+    ("HelperList", {"action": "list"}, "anything at all"),
+    ("HelperList", {"action": "add", "item": "milk"}, "Add milk to the shopping list."),
+    ("HelperList", {"action": "add", "item": "kawa"}, "Dodaj kawę do listy zakupów."),
+    ("HelperMail", {"action": "check"}, "Ask the helper to look."),     # name_ok: the tool was named
+])
+def test_a_bridge_tool_said_is_allowed(tool, args, heard):
+    assert hc.check(MCP + tool, args, heard, NAMES, HINTS)[0]
+
+
+@pytest.mark.parametrize("tool, args, heard", [
+    ("HelperStart", {"title": "x", "request": "x"}, "O, wow."),
+    ("HelperStart", {"title": "x", "request": "x"}, "Turn off the kitchen light."),
+    ("HelperPrint", {"action": "start"}, "Start the music."),
+    ("HelperShow", {}, "Turn on the kitchen light."),
+    ("HelperReply", {"task_id": "t-1", "text": "PETG"}, "Myślę, że wiem."),
+    ("HelperMail", {"action": "check"}, "Turn on the kitchen light."),  # check acts: not read only
+    ("HelperList", {"action": "add", "item": "lamp"}, "Turn on the lamp."),
+])
+def test_a_bridge_tool_not_said_is_refused(tool, args, heard):
+    assert not hc.check(MCP + tool, args, heard, NAMES, HINTS)[0]
+
+
+def test_without_hints_a_bridge_tool_is_judged_as_any_unknown_tool():
+    """Nothing in this add-on knows a bridge's tools by name: with no hints, a read is not
+    read-only and no family speaks for it."""
+    assert not hc.check(MCP + "HelperStatus", {}, "anything at all", NAMES)[0]
+    assert not hc.check(MCP + "HelperShow", {}, "Put it on the telly.", NAMES)[0]
+    assert hc.family(MCP + "HelperShow") is None and hc.family(MCP + "HelperShow", HINTS) == "bridge:screen"
+
+
+def test_a_bridge_family_never_takes_the_words_of_a_built_in_one():
+    hints = hc.Hints({"tools": {"HelperLight": {"family": "light"}}, "families": {"light": "banana"}})
+    assert hc.family("HelperLight", hints) == "bridge:light"
+    assert hc.check("HelperLight", {}, "banana", NAMES, hints)[0]
+    assert not hc.check("HelperLight", {}, "dim the lights", NAMES, hints)[0]
+    assert hc.family(MCP + "light__HassLightSet", hints) == "light"
+
+
+def test_an_answer_to_a_bridge_question_needs_no_target(monkeypatch):
+    state = hc.HeardState()
+    assert not state.answering_prompt()
+    state.prompted()
+    assert not state.answering_prompt() and state.awaiting_prompt_answer()
+    state.user_text("PETG, about five centimetres")
+    assert state.answering_prompt() and not state.awaiting_prompt_answer()
+    clock = hc.time.monotonic() + hc.PROMPT_ANSWER_SECONDS + 1
+    monkeypatch.setattr(hc.time, "monotonic", lambda: clock)
+    assert not state.answering_prompt()
+
+
+# ----- before refusing: the call repeats what was said, or names the tool -----
+
+@pytest.mark.parametrize("tool, args, heard", [
+    ("some_integration__CreateShoppingItem", {"item": "oat milk", "list": "groceries"},
+     "Put oat milk on the groceries list."),
+    ("config__reload_config_entry", {"entry_id": "abc123"}, "Reload the config for the hue bridge."),
+    ("HelperStart", {"title": "Shelf Bracket Design", "request": "design a shelf bracket for the hallway"},
+     "Design a sturdy shelf bracket for the hallway."),
+])
+def test_a_call_that_repeats_the_request_or_names_the_tool_passes(tool, args, heard):
+    assert hc.check(tool, args, heard)[0]
+
+
+@pytest.mark.parametrize("tool, args, heard", [
+    ("some_integration__CreateShoppingItem", {"item": "oat milk", "list": "groceries"}, "O, wow."),
+    ("some_integration__CreateShoppingItem", {"item": "oat milk", "list": "groceries"}, "Myślę, że wiem."),
+    ("config__reload_config_entry", {"entry_id": "abc123"}, "What a day it has been."),
+    # one word in common is not an echo
+    ("some_integration__CreateShoppingItem", {"item": "oat milk", "list": "groceries"}, "I like milk."),
+    # a device named with no request to it stays refused, echo or not
+    ("intent__HassTurnOn", {"name": "Salon ja"}, "Kommst du jetzt in Salon ja?"),
+])
+def test_junk_still_does_not(tool, args, heard):
+    assert not hc.check(tool, args, heard)[0]
+
+
+# The notifications tool (controller em_notify): reading them dismisses them,
+# so a false wake must not, and asking in either language must.
+@pytest.mark.parametrize("said", [
+    "What are my notifications?", "Any notifications?", "What did I miss?", "Why is the ring yellow?",
+    "Jakie mam powiadomienia?", "Odczytaj powiadomienia", "Co mnie ominęło?",
+])
+def test_asking_for_notifications_reaches_the_tool(said):
+    assert hc.check("mcp__echomuse__EchoMuseNotifications", {"action": "read"}, said, NAMES)[0]
+
+
+@pytest.mark.parametrize("said", ["", "O, wow.", "Turn on the kitchen lights", "Myślę, że wiem."])
+def test_notifications_are_not_read_on_words_that_did_not_ask(said):
+    assert not hc.check("mcp__echomuse__EchoMuseNotifications", {"action": "read"}, said, NAMES)[0]
+
+
+# ----- 2026-12-04: everyday requests, prompt follow-ups, spoken refusals -----
+
+@pytest.mark.parametrize("tool, args, heard", [
+    ("EchoMuseNotifications", {"action": "clear"}, "Clear those please"),
+    ("EchoMuseNotifications", {"action": "read"}, "Dlaczego świeci na żółto?"),
+])
+def test_everyday_requests_pass(tool, args, heard):
+    assert hc.check(tool, args, heard, NAMES)[0]
+
+
+def test_a_long_question_naming_a_device_is_not_a_command():
+    heard = "Did you see the floor lamp fell over again yesterday?"
+    assert not hc.named_command({"name": "floor lamp"}, heard, hc.Heard(heard), NAMES)
+    said = "Could you put the floor lamp on for me please"
+    assert hc.named_command({"name": "floor lamp"}, said, hc.Heard(said), NAMES)
+
+
+def _prompt_gate():
+    ran, results = [], []
+
+    async def handler(params):
+        ran.append(params.function_name)
+
+    service = SimpleNamespace()
+    hc.state_of(service).set_hints(HINTS_DATA)
+    return hc.gated(service, handler), hc.state_of(service), ran, results
+
+
+def test_show_and_cancel_pass_after_a_prompt_but_print_needs_consent():
+    gate, state, ran, results = _prompt_gate()
+
+    async def run():
+        state.prompted()
+        state.bot_text_out("The bracket is ready.")
+        state.user_text("mhm")                                       # noise, not consent
+        await gate(_params(MCP + "HelperPrint", {"action": "start"}, results))
+        await gate(_params(MCP + "HelperShow", {}, results))
+        await gate(_params(MCP + "HelperCancel", {}, results))
+        state.bot_text_out("")
+        state.user_text("Yeah, go on then")
+        await gate(_params(MCP + "HelperPrint", {"action": "start"}, results))
+    asyncio.run(run())
+    assert ran == [MCP + "HelperShow", MCP + "HelperCancel", MCP + "HelperPrint"]
+    assert [r["error"] for r in results] == ["not_heard"]
+
+
+def test_a_reply_inviting_an_answer_carries_the_request_briefly(monkeypatch):
+    s = hc.HeardState()
+    s.user_text("Ask Claude to redo the intro")
+    s.bot_text_out("Done. Tell me what to change.")
+    s.user_text("make it shorter")
+    assert "Claude" in s.transcript()
+    clock = hc.time.monotonic() + hc.SOFT_FOLLOW_UP_SECONDS + 1
+    monkeypatch.setattr(hc.time, "monotonic", lambda: clock)
+    assert s.transcript() == "make it shorter"
+
+
+def test_a_follow_up_tool_turn_carries_the_request():
+    s = hc.HeardState()
+    s.set_hints(HINTS_DATA)
+    s.user_text("What did the helper find?")
+    s.tool_called(MCP + "HelperStatus")
+    s.bot_text_out("Two options came up.")
+    s.user_text("the first one")
+    assert "helper" in s.transcript()
+    s = hc.HeardState()                                         # no hints: not a follow-up tool
+    s.user_text("What did the helper find?")
+    s.tool_called(MCP + "HelperStatus")
+    s.bot_text_out("Two options came up.")
+    s.user_text("the first one")
+    assert s.transcript() == "the first one"
+
+
+def test_a_spoken_request_gets_a_spoken_refusal_and_noise_gets_silence():
+    assert "say it again" in hc.refusal("x", "please do the thing with the stuff")
+    assert "say nothing" in hc.refusal("x", "mhm")
+    assert "say nothing" in hc.refusal("x", "")

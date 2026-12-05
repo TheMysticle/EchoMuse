@@ -140,7 +140,7 @@ def test_packaged_service_wires_every_hook():
     main = packager.adapt((UPSTREAM/'app/main.py').read_text(encoding='utf-8'))
     start = main.index('class ResilientGeminiLiveLLMService(')
     body = main[start:main.index('settings_kwargs: dict[str, Any]', start)]
-    for hook in ('echomuse.reply_user_turn(self)', 'echomuse.reply_tool_result(self)',
+    for hook in ('echomuse.reply_user_turn(self)', 'echomuse.reply_tool_result(self, tool_name, tool_result_message)',
                  'echomuse.reply_tool_call(self)', 'echomuse.reply_model_turn(self, message)',
                  'echomuse.reply_output_transcription(self)',
                  'await echomuse.answer_silent_tool_turn(self)'):

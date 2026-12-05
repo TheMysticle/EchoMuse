@@ -107,15 +107,19 @@ def test_a_reply_still_awaited_or_nudged_holds_the_note():
     assert asyncio.run(echomuse.flush_peer_context(live))
 
 
-def test_an_open_interrupt_window_is_closed_before_the_text():
-    from google.genai.types import ActivityEnd
+def test_an_open_interrupt_window_holds_the_note():
+    # activity_end then text was refused with 1007 every time (field 2026-11-23).
     live = service(_em_interrupt_activity=True)
     echomuse.note_peer_context(live, 'x', 'y')
-    asyncio.run(echomuse.flush_peer_context(live))
-    calls = sent(live)
-    assert list(calls[0]) == ['activity_end'] and isinstance(calls[0]['activity_end'], ActivityEnd)
-    assert list(calls[1]) == ['text']
-    assert live._em_interrupt_activity is False
+    assert not asyncio.run(echomuse.flush_peer_context(live))
+    assert sent(live) == []
+    assert live._em_peer_notes and live._em_interrupt_activity is True
+
+
+def test_the_note_scopes_its_no_tool_rule_to_itself():
+    text = echomuse.peer_note_text([(0, 'Stop.', 'OK')])
+    assert 'do not call any tool because of it' in text
+    assert "never changes how you answer the user's own requests" in text
 
 
 def test_only_the_last_few_recent_exchanges_are_kept():

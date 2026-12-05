@@ -638,3 +638,63 @@ def test_the_dependencies_install_before_the_code_is_copied():
     text = built.read_text(encoding='utf-8')
     assert text.index('-r /tmp/pipecat_deps/requirements.txt') < text.index('COPY app/')
     assert 'pip3 install --no-deps /tmp/pipecat_assist' in text and 'PIP_DEFAULT_TIMEOUT' in text
+
+
+def test_a_controller_prompt_opens_a_turn_so_its_reply_is_not_terminal():
+    # Field 2026-11-15, 21:25:43: a prompt session sends no audio, so no
+    # "wake"; the previous conversation's "stop" left stop_requested set and
+    # the prompt's reply was marked terminal, ending the session instead of
+    # listening for the answer.
+    import importlib.util
+    root=ROOT/'dist/pipecat-assist-echomuse-dev/app'
+    if not (root/'va_pipecat_protocol.py').exists():
+        pytest.skip('add-on not built')
+    assert "peer = echomuse.prompt_frame(data)\n        if peer is not None:\n            self.protocol.client_action('{\"type\": \"wake\"}')" \
+        in (root/'va_pipecat.py').read_text(encoding='utf-8')
+    spec=importlib.util.spec_from_file_location('va_protocol_probe', root/'va_pipecat_protocol.py')
+    module=importlib.util.module_from_spec(spec)
+    sys.modules['va_protocol_probe']=module                # a dataclass looks its module up
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop('va_protocol_probe',None)
+    def reply_end(wake):
+        protocol=module.VaPipecatProtocol(lambda *texts: False)
+        protocol.client_action('{"type":"stop"}')          # the last conversation ended
+        if wake:
+            protocol.client_action('{"type": "wake"}')     # what the prompt now does
+        return json.loads(protocol.on_rtvi_message({'label':'rtvi-ai','type':'bot-stopped-speaking'}))
+    assert reply_end(wake=False).get('terminal')           # the fault, as it was
+    end=reply_end(wake=True)
+    assert end.get('follow_up') and not end.get('terminal')
+
+
+@pytest.mark.parametrize('answer,listens', [('Want me to change the subject line?', True),
+                                            ('I saved the draft.', False)])
+def test_a_question_in_a_claude_conversation_opens_the_answer_without_the_tool(answer, listens):
+    """Field 2026-11-16 19:05:44: after a PC task's update was said (a controller
+    prompt), Gemini asked a follow-up without EchoMuseRequestContinuation and the
+    session ended. Within a prompt's conversation, a closing "?" is enough."""
+    path=ROOT/'dist/pipecat-assist-echomuse-dev/app/va_pipecat_protocol.py'
+    if not path.exists():
+        pytest.skip('Package pinned Pipecat source for protocol integration tests')
+    protocol=load(path,'echo_pipecat_protocol_test')
+    obj=protocol.VaPipecatProtocol(lambda *args:False)
+    obj.client_action('{"type":"wake"}')
+    obj.prompted_at=protocol.time.monotonic()                    # what va_pipecat does on a prompt
+    obj.on_rtvi_message({'label':'rtvi-ai','type':'bot-output','data':{'text':answer}})
+    event=json.loads(obj.on_rtvi_message({'label':'rtvi-ai','type':'bot-stopped-speaking'}))
+    assert event['continuation_question'] is listens
+    obj.client_action('{"type":"wake"}')                         # the user's own wake ends that conversation
+    assert obj.prompted_at == 0.0
+    obj.prompted_at=protocol.time.monotonic()-protocol.PROMPT_QUESTION_S-1
+    obj.on_rtvi_message({'label':'rtvi-ai','type':'bot-output','data':{'text':'Which room?'}})
+    assert json.loads(obj.on_rtvi_message({'label':'rtvi-ai','type':'bot-stopped-speaking'}))['continuation_question'] is False
+
+
+def test_the_serializer_stamps_a_prompt_after_its_wake():
+    path=ROOT/'dist/pipecat-assist-echomuse-dev/app/va_pipecat.py'
+    if not path.exists():
+        pytest.skip('Package pinned Pipecat source for adapter integration tests')
+    text=path.read_text()
+    assert text.index("client_action('{\"type\": \"wake\"}')") < text.index('self.protocol.prompted_at = time.monotonic()')

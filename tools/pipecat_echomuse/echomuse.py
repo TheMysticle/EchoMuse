@@ -1,5 +1,9 @@
 """Per-authenticated-session EchoMuse options; no global Pipecat config edits."""
 import asyncio
+import base64
+import binascii
+import functools
+import json
 import re
 from urllib.parse import urlsplit
 
@@ -29,6 +33,9 @@ def composed_instructions(settings, language):
     """Compact session policy; keep the realtime provider's existing prompt."""
     rules = [
         "EchoMuse voice rules: Confirm completed actions in a few words, then stop; no offers or optional follow-up questions. "
+        "After confirming or answering, stop immediately. Never offer extra help, never explain how the system works "
+        "(Claude, tasks, printing, this speaker), and never tack on a closing question unless you genuinely need a "
+        "missing detail to proceed. Home device confirmations stay ultra-short; Claude replies may sound conversational. "
         "Only for a required missing detail, call EchoMuseRequestContinuation before asking one short question; "
         "never in the same turn as an action. A clock time with no day is its next occurrence "
         "(today if still ahead, otherwise tomorrow); never ask which day.",
@@ -43,7 +50,8 @@ def composed_instructions(settings, language):
         rules.append(
             "Bare stop/pause: call EchoMuseStop once. It stops one item: a ringing alert, else this speaker's music, else a running timer. "
             "Report only stopped and errors; never change left_running. A second user stop handles the next item. "
-            "Only if stopped is empty with no errors, inspect HA context and pause playing players in this speaker's area "
+            "If stopped is empty and the result has area_pause, HA was already asked to pause this speaker's room: report its answer "
+            "and touch no other room. Only if stopped is empty with no errors and no area_pause, inspect HA context and pause playing players in this speaker's area "
             "and cancel only an active HA timer there. Never cancel future alarms/reminders.")
         rules.append(
             "Untargeted volume: use EchoMuseVolume for this speaker only. Use HA volume tools only for an explicit other device/room.")
@@ -100,6 +108,54 @@ def clock_rule(zone, now=None):
             "on UTC and is not the household's time, nor from an earlier answer in the conversation.")
 
 
+TOOL_HINTS_MAX = 12 * 1024          # = em_claude_bridge.HINTS_HEADER_MAX
+_TOOL_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
+_HINT_WORDS = re.compile(r"[a-z0-9 ]{0,4000}")
+_HINT_FLAGS = ("read_only", "prompt_answer", "follow_up", "name_ok")
+
+
+def tool_hints(value):
+    """An external bridge's tools and heard-check hints (X-EchoMuse-Tool-Hints, base64url JSON
+    from the controller's em_claude_bridge), or None when absent or malformed. A malformed
+    header is dropped whole: its tools are then not admitted, and nothing else changes."""
+    if not value or len(value) > TOOL_HINTS_MAX:
+        return None
+    try:
+        data = json.loads(base64.urlsafe_b64decode(value.encode("ascii")))
+    except (ValueError, binascii.Error, UnicodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    tools, families, stems = data.get("tools"), data.get("families") or {}, data.get("stems") or {}
+    if (not isinstance(tools, dict) or len(tools) > 64 or not isinstance(families, dict)
+            or not isinstance(stems, dict) or len(stems) > 64):
+        return None
+    if not all(isinstance(k, str) and _TOOL_NAME.fullmatch(k) and isinstance(v, str) and _HINT_WORDS.fullmatch(v)
+               for k, v in families.items()):
+        return None
+    if not all(isinstance(k, str) and k.strip() and _HINT_WORDS.fullmatch(k) and isinstance(v, str)
+               and _HINT_WORDS.fullmatch(v) for k, v in stems.items()):
+        return None
+    out = {}
+    for name, hint in tools.items():
+        # Never one of the controller's own tools or Home Assistant's.
+        if (not isinstance(name, str) or not _TOOL_NAME.fullmatch(name)
+                or name.startswith(("EchoMuse", "Hass", "GetLiveContext", "GetDateTime")) or not isinstance(hint, dict)):
+            return None
+        clean = {k: hint[k] for k in _HINT_FLAGS if hint.get(k) is True}
+        if isinstance(hint.get("family"), str) and hint["family"] in families:
+            clean["family"] = hint["family"]
+        when = hint.get("read_only_when")
+        if isinstance(when, dict):
+            clean["read_only_when"] = {k: [x for x in v if isinstance(x, str)][:16] for k, v in list(when.items())[:4]
+                                       if isinstance(k, str) and isinstance(v, list)}
+        words = hint.get("consent_words")
+        if isinstance(words, list):
+            clean["consent_words"] = [w for w in words if isinstance(w, str) and _HINT_WORDS.fullmatch(w)][:100]
+        out[name] = clean
+    return {"tools": out, "families": families, "stems": stems}
+
+
 def options(headers, authenticated):
     # A public/no-secret satellite endpoint must not accept MCP credentials or
     # server URLs from arbitrary clients. Existing public clients still work.
@@ -128,6 +184,9 @@ def options(headers, authenticated):
             "url": url, "token": token, "prefer_unprefixed": True,
             "schedules": headers.get("x-echomuse-local-schedules", "false").lower() == "true",
         }
+        # An external bridge's tools, listed by the same endpoint (em_claude_bridge).
+        if hints := tool_hints(headers.get("x-echomuse-tool-hints", "")):
+            result["scheduler"]["hints"] = hints
     area = headers.get("x-echomuse-area", "").strip()
     if area:
         result["area"] = area[:160]
@@ -231,6 +290,18 @@ SESSION_GAP_S = 1.0      # no audio this long: the next audio is a new session
 WAKE_TAIL_WINDOW_S = 0.8  # a segment starting this early is the wake word's
 WAKE_TAIL_MAX_S = 0.5    # at most this much speech is a tail, not a command
 WAKE_PAUSE_S = 1.5       # how long to wait for the command after the tail
+# The pause that ends a Gemini Live turn, after the VAD's own stop_secs (0.3 s):
+# 1.0 s of quiet in all. The Echo's own endpoint ends a turn too (device_endpoint),
+# so its vadSilenceMs must be 1000 for this to hold.
+# It was 0.2 (0.5 s in all) and a thinking pause ended a request mid-sentence:
+# "Ask Claude to respond to the <brand> uh email." was all Gemini got at
+# 2026-11-18 01:11:30, while the Echo heard eight more seconds of speech.
+# It was 0.6 (0.9 s) until 2026-11-22: a 10.7 s request to Claude ("...research ... for
+# these dates.") ended at 16:03:19 after about 0.8 s of quiet, and the rest of the sentence
+# (the budget and the city) came as its own turn. Pauses the user spoke through that day
+# reached 0.8 s. The user chose 1.0 s for every turn (about
+# 0.1 s more before each reply) over a longer pause for long requests only.
+TURN_PAUSE_S = 0.7
 
 
 def wake_tail_stop_strategy(base):
@@ -395,12 +466,12 @@ def mcp_options(settings, servers, allowlist):
     if scheduler := settings.get("scheduler"):
         result.append(scheduler)
         if allowed:
-            allowed.extend(["EchoMuseStop", "EchoMuseVolume"])
+            allowed.extend(["EchoMuseStop", "EchoMuseVolume", "EchoMuseNotifications"])
             if scheduler.get("schedules"):
                 allowed.extend(["EchoMuseCreate", "EchoMuseList", "EchoMuseAction"])
-            # Listed by the controller only when its PC bridge is configured
-            # (em_claude_bridge); naming them here admits nothing else.
-            allowed.extend(["ClaudeStart", "ClaudeStatus", "ClaudeReply", "ClaudePrint", "ClaudeCancel"])
+            # An external bridge's tools, by the names the controller sent with the session
+            # (tool_hints); listed by the controller's own endpoint, so naming them admits nothing else.
+            allowed.extend(sorted((scheduler.get("hints") or {}).get("tools", {})))
     return result, allowed
 
 
@@ -593,13 +664,15 @@ SILENT_TOOL_REPLY_PROMPT = (
 
 
 class _ReplyWatch:
-    __slots__ = ("pending", "nudged", "heard")
+    __slots__ = ("pending", "nudged", "heard", "acted")
 
     def __init__(self):
         self.pending = False
         self.nudged = False
         # Anything audible in this user turn, before or after a tool call.
         self.heard = False
+        # A tool that changes something succeeded in this user turn.
+        self.acted = False
 
 
 def _reply_watch(service):
@@ -614,14 +687,36 @@ def reply_user_turn(service):
     """A new user turn: forget the last turn's tool result and its nudge."""
     cancel_response_watch(service)
     service._em_turn_expired = False
+    service._em_thoughts = 0
     watch = _reply_watch(service)
     watch.pending = False
     watch.nudged = False
     watch.heard = False
+    watch.acted = False
 
 
-def reply_tool_result(service):
-    _reply_watch(service).pending = True
+_FAILED = re.compile(r"""["']error["']\s*:|["']success["']\s*:\s*false|["']isError["']\s*:\s*true""", re.I)
+
+
+def reply_tool_result(service, tool_name="", result=None):
+    """A tool's result went to Gemini; one that acted is remembered for the turn.
+
+    Field 2026-11-19 14:22: "play music in the living room" ran play_media
+    ({"success": true}, music started) and Gemini then said nothing for 8 s,
+    so the Echo said the response timed out over music it had just started.
+    The watch now reports `acted` and the controller says it was done. Only
+    a tool that changes something counts (never heard_check.READ_ONLY: a
+    web search that went quiet did not do anything), and only a result that
+    is not an error.
+    """
+    watch = _reply_watch(service)
+    watch.pending = True
+    try:
+        from app.heard_check import state_of
+    except ImportError:                            # the source tree's tests (see the top)
+        from heard_check import state_of
+    if tool_name and not state_of(service).read_only(tool_name) and not _FAILED.search(str(result)):
+        watch.acted = not _stop_did_nothing(tool_name, result)
 
 
 def reply_tool_call(service):
@@ -655,6 +750,11 @@ def reply_output_transcription(service):
 
 
 RESPONSE_START_SECONDS = 8.0
+# A thought from Gemini proves it is working on the turn, so each one moves the
+# deadline to RESPONSE_START_SECONDS after it, never past this long after the
+# watch was armed: under the controller's THINK_IDLE_S (30 s), which would
+# otherwise end the session with no message at all.
+THINKING_MAX_SECONDS = 25.0
 
 
 def cancel_response_watch(service):
@@ -668,32 +768,193 @@ def watch_response(service):
     """Bound silence from local VAD stop, not from partial transcripts/tools."""
     if not getattr(service, "_em_response_watch_enabled", False):
         return
+    if getattr(service, "_em_tools_busy", 0):
+        return                                     # a tool is working: tool_running re-arms after it
     # Duplicate stop frames must not postpone the same turn's deadline.
     if getattr(service, "_em_response_task", None) is not None:
         return
     if _reply_watch(service).heard:
         return
 
+    loop = asyncio.get_running_loop()
+    service._em_response_armed = loop.time()
+    service._em_response_deadline = service._em_response_armed + RESPONSE_START_SECONDS
+
     async def expired():
         from pipecat.frames.frames import OutputTransportMessageUrgentFrame
-        await asyncio.sleep(RESPONSE_START_SECONDS)
+        # reply_thought moves the deadline while this sleeps.
+        while (left := service._em_response_deadline - loop.time()) > 0:
+            await asyncio.sleep(left)
         service._em_turn_expired = True
+        from loguru import logger
+        logger.info("Response watch: no reply {:.1f}s after it was armed ({} thought(s) this turn); giving up",
+                    loop.time() - service._em_response_armed, getattr(service, "_em_thoughts", 0))
         # The controller plays a local message and rebuilds the whole pipeline.
         # Stop Gemini now so late output/tool calls cannot leak into that reply.
         await service.push_frame(OutputTransportMessageUrgentFrame(message={
-            "label": "rtvi-ai", "type": "echomuse-response-timeout"}))
+            "label": "rtvi-ai", "type": "echomuse-response-timeout", "acted": _reply_watch(service).acted}))
         await service._disconnect()
 
     service._em_response_task = service.create_task(expired(), "echomuse_response_watch")
 
 
+def is_thought_only(message):
+    """True for a model turn holding thoughts and nothing the user would hear or read."""
+    content = getattr(message, "server_content", None)
+    parts = getattr(getattr(content, "model_turn", None), "parts", None) or []
+    return bool(parts) and all(getattr(p, "thought", False) and not (
+        getattr(getattr(p, "inline_data", None), "data", None)) for p in parts)
+
+
+def reply_thought(service):
+    """Gemini is reasoning about the turn: wait RESPONSE_START_SECONDS from now.
+
+    Field 2026-11-19 14:11: "specs and benchmarks of Argon versus Opus 5.5"
+    got no tool call, audio or text for 8 s, and the watch played the timeout
+    before web_search had even been called: the 8 s was Gemini deciding, and
+    the search itself is already exempt (tool_running). Thoughts are asked for
+    (include_thoughts, package.py) only to tell that apart from a lost
+    request, which still sends nothing and still fails at 8 s. The deadline
+    never moves past THINKING_MAX_SECONDS after the watch was armed.
+    """
+    service._em_thoughts = getattr(service, "_em_thoughts", 0) + 1
+    from loguru import logger
+    logger.debug("Gemini thought #{} this turn", service._em_thoughts)
+    if getattr(service, "_em_response_task", None) is None:
+        return
+    now = asyncio.get_running_loop().time()
+    service._em_response_deadline = min(
+        max(service._em_response_deadline, now + RESPONSE_START_SECONDS),
+        service._em_response_armed + THINKING_MAX_SECONDS)
+
+
+def _nothing_stopped(result):
+    """The parsed EchoMuseStop result when it stopped, kept and failed nothing; else None."""
+    try:
+        data = json.loads(result) if isinstance(result, str) else result
+    except ValueError:
+        return None
+    if (isinstance(data, dict) and data.get("stopped") == [] and not data.get("errors")
+            and not data.get("left_running")):
+        return data
+    return None
+
+
+def _stop_did_nothing(tool_name, result):
+    if tool_name.rsplit("__", 1)[-1] != "EchoMuseStop":
+        return False
+    try:
+        data = json.loads(result["value"] if isinstance(result, dict) and "value" in result else result)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(data, dict) or data.get("stopped") != []:
+        return False
+    said = str((data.get("area_pause") or {}).get("home_assistant", "error"))
+    return bool(re.search(r"error|no .*(match|playing)|not ", said, re.I))
+
+
+def stop_then_pause_area(service, name, handler):
+    """A bare stop that found nothing on this Echo pauses its own room's players.
+
+    Field 2026-11-19 15:37: "Przestań, muzyka." on a Living Room Echo, music
+    on a Living Room speaker. EchoMuseStop rightly stopped nothing (the Echo
+    itself was not playing); Gemini was then to pause what played "in the
+    speaker's area", and although its instructions named the Living Room it
+    asked Home Assistant about the Kitchen, twice, found nothing playing and
+    said so. The room is known here (the controller sends it), so the step is
+    no longer the model's: HA's own HassMediaPause runs for that area and its
+    answer (success, or why not, e.g. nothing playing there) rides back in
+    the stop result as `area_pause`. Without an area or a pause tool, nothing
+    changes and the model keeps the old instructions.
+    """
+    if handler is None or name.rsplit("__", 1)[-1] != "EchoMuseStop":
+        return handler
+
+    @functools.wraps(handler)
+    async def run(params):
+        deliver = params.result_callback
+
+        async def result_callback(result, *args, **kwargs):
+            area, pause = getattr(service, "_em_area", None), getattr(service, "_em_pause_tool", None)
+            bridge = getattr(service, "_em_bridge", None)
+            data = _nothing_stopped(result)
+            if data is not None and area and pause and bridge is not None:
+                from loguru import logger
+                try:
+                    said = str(await bridge.call_tool(pause, {"area": area}))
+                except Exception as error:               # the MCP connection itself failed
+                    said = f"error: {error or type(error).__name__}"
+                data["area_pause"] = {"area": area, "home_assistant": said[:600]}
+                logger.info("Bare stop: nothing on this Echo; HassMediaPause in {}: {}", area, said[:200])
+                result = json.dumps(data)
+            await deliver(result, *args, **kwargs)
+
+        params.result_callback = result_callback
+        return await handler(params)
+
+    return run
+
+
+def tool_running(service, handler):
+    """Hold the response watch while a tool works, and re-arm it when the tool is done.
+
+    Field 2026-11-16: a bridge tool reading email with Claude on the home
+    server (9 to 15 s) ran past RESPONSE_START_SECONDS while Gemini, rightly,
+    said nothing until it had the result; the watch took that for a lost
+    request, played the timeout and dropped the answer the server had
+    already made. Gemini is known to be alive while it waits on a call, so
+    the watch stops for the call and starts again from its result: a reply
+    that then does not begin in RESPONSE_START_SECONDS is still caught.
+    """
+    if handler is None:
+        return handler
+
+    @functools.wraps(handler)
+    async def run(params):
+        service._em_tools_busy = getattr(service, "_em_tools_busy", 0) + 1
+        cancel_response_watch(service)
+        try:
+            return await handler(params)
+        finally:
+            service._em_tools_busy -= 1
+            if not service._em_tools_busy and not getattr(service, "_em_turn_expired", False):
+                watch_response(service)
+
+    return run
+
+
+def _live_busy(service):
+    """Whether Gemini Live has a response to cut: speaking, awaited, or behind a tool."""
+    watch = _reply_watch(service)
+    return bool(getattr(service, "_bot_is_responding", False)
+                or getattr(service, "_em_response_task", None) is not None
+                or getattr(service, "_em_tools_busy", 0)
+                or watch.pending)
+
+
 async def interrupt_live_response(service):
-    """Pipecat's local interruption alone does not interrupt Gemini Live."""
+    """Pipecat's local interruption alone does not interrupt Gemini Live.
+
+    The window is opened only when Gemini has a response to cut. Pipecat also
+    interrupts when a session ends normally, after Gemini's turn_complete, and
+    a window opened then stayed open while the Echo sat idle. Field
+    2026-11-23: every peer note or controller prompt sent into a session left
+    like that (10 of 10 that day) was refused with "1007 Precondition check
+    failed", and every one sent into a freshly reconnected session (whose
+    window flag _disconnect clears) was answered. Each refusal resumed the
+    session, a prompt was sent again, and Gemini later answered the copies it
+    still held: an email draft read out twice and the previous night's
+    research read out again (12:25-12:26), and three bare "Stop." at 12:00
+    that rang on as Gemini talked instead of calling EchoMuseStop. With
+    nothing to cut, the next wake opens its own window as Pipecat does
+    (start_live_activity).
+    """
     if not getattr(service, "_em_response_watch_enabled", False):
         return
+    busy = _live_busy(service)
     cancel_response_watch(service)
     service._em_drop_response = True
-    if (getattr(service, "_vad_disabled", False) and service._session
+    if (busy and getattr(service, "_vad_disabled", False) and service._session
             and getattr(service, "_ready_for_realtime_input", False)
             and not getattr(service, "_user_is_speaking", False)
             and not getattr(service, "_em_interrupt_activity", False)):
@@ -708,9 +969,77 @@ async def start_live_activity(service, frame, start):
     if getattr(service, "_em_interrupt_activity", False):
         service._em_interrupt_activity = False
         service._user_is_speaking = True
+        service._em_activity_open = True
         await service._flush_user_audio_preroll()
     else:
         await start(frame)
+        service._em_activity_open = bool(_live_ready(service))
+
+
+# Audio held while the user speaks into a Gemini connection that is not ready.
+LATE_START_MAX_S = 5.0
+
+
+def _live_ready(service):
+    return (getattr(service, "_session", None) and getattr(service, "_ready_for_realtime_input", False)
+            and not getattr(service, "_disconnecting", False))
+
+
+async def send_user_audio(service, frame, send):
+    """Never lose a request that starts while Gemini Live is reconnecting.
+
+    Field log 2026-11-15, 20:42:45 and 21:00:02: Gemini closes an idle session
+    every couple of minutes ("1008 Session closed due to client inactivity")
+    and Pipecat reconnects in about 0.6 s. A wake in that gap started the
+    user's turn with `ready=False session=False`, so Pipecat sent no
+    activity_start, dropped the audio until the session was ready, and then
+    streamed the rest into a window Gemini had never opened: Gemini discarded
+    the whole request and the add-on gave up after 8 s (response_timeout).
+    Here the audio of a turn already begun is held while the session is not
+    ready (at most LATE_START_MAX_S), and once it is, activity_start is sent,
+    then the pre-roll, the held audio and the live stream.
+    """
+    if getattr(service, "_vad_disabled", False) and getattr(service, "_user_is_speaking", False):
+        if not _live_ready(service):
+            held = getattr(service, "_em_held_audio", None)
+            if held is None:
+                held = service._em_held_audio = bytearray()
+            held.extend(frame.audio)
+            cap = int(frame.sample_rate * frame.num_channels * 2 * LATE_START_MAX_S)
+            if len(held) > cap:
+                del held[:len(held) - cap]
+            service._em_held_rate = frame.sample_rate
+            return
+        if not getattr(service, "_em_activity_open", False):
+            from google.genai.types import ActivityStart, Blob
+            service._em_activity_open = True
+            try:
+                await service._session.send_realtime_input(activity_start=ActivityStart())
+                await service._flush_user_audio_preroll()
+                held, service._em_held_audio = getattr(service, "_em_held_audio", None), None
+                if held:
+                    rate = getattr(service, "_em_held_rate", frame.sample_rate)
+                    await service._session.send_realtime_input(
+                        audio=Blob(data=bytes(held), mime_type=f"audio/pcm;rate={rate}"))
+            except Exception as error:
+                await service._handle_send_error(error)
+                return
+            from loguru import logger
+            logger.info("Gemini Live: the turn began while reconnecting; opened it late, {:.1f}s of held audio",
+                        len(held or b"") / (2 * getattr(service, "_em_held_rate", frame.sample_rate) or 1))
+    await send(frame)
+
+
+class EmptyAudio:
+    """No new audio: lets send_user_audio open a late turn with only what it held."""
+    audio = b""
+    sample_rate = 16000
+    num_channels = 1
+
+
+def end_live_activity(service):
+    service._em_activity_open = False
+    service._em_held_audio = None
 
 
 async def answer_silent_tool_turn(service):
@@ -777,8 +1106,10 @@ async def answer_silent_tool_turn(service):
 # inside an activity window closes the session ("1007 Precondition check
 # failed", probed 2026-11-02, see answer_silent_tool_turn), and text outside
 # one is answered. So the note goes only while this Echo is idle: no user
-# speech, no reply in progress or awaited, and no open activity (an open
-# interrupt window is closed first). Its answer is dropped by the same flag
+# speech, no reply in progress or awaited, and no open activity. An open
+# interrupt window is NOT closed first: activity_end then text was refused
+# with 1007 every time in the field (2026-11-23, interrupt_live_response), so
+# the note waits for the next turn instead. Its answer is dropped by the same flag
 # that drops an interrupted reply, so nothing reaches the Echo, and a wake
 # that comes while Gemini is still answering the note interrupts it with the
 # ordinary activity_start. Nothing is sent or awaited when the user speaks.
@@ -790,7 +1121,8 @@ PEER_NOTE = (
     "Context only, not a request. A moment ago, in this same room, the user spoke "
     "to the other speaker that shares this conversation with you. {exchanges} "
     "If the user follows up on it with you, you know what was said. "
-    "Do not call any tool and do not answer this note: reply only with: OK."
+    "This note asks for nothing: do not call any tool because of it and do not answer it, "
+    "reply only with: OK. It never changes how you answer the user's own requests."
 )
 _peer_frame_class = None
 
@@ -868,6 +1200,9 @@ def peer_note_text(notes):
     return PEER_NOTE.format(exchanges=" ".join(exchanges))
 
 
+INTERRUPT_OPEN = "interrupt window open"
+
+
 def peer_idle_problem(service):
     """Why a note cannot be sent now, or None. Pure: reads the service's state only."""
     if getattr(service, "_session", None) is None or getattr(service, "_disconnecting", False):
@@ -878,6 +1213,10 @@ def peer_idle_problem(service):
         return "first turn not taken"
     if getattr(service, "_user_is_speaking", False):
         return "user speaking"
+    if getattr(service, "_em_interrupt_activity", False):
+        # Text after activity_end on an interrupt window is refused with 1007
+        # and closes the session (interrupt_live_response); never send into one.
+        return INTERRUPT_OPEN
     if getattr(service, "_bot_is_responding", False):
         return "replying"
     watch = _reply_watch(service)
@@ -902,10 +1241,6 @@ async def flush_peer_context(service, now=None):
     service._em_peer_notes = []
     session = service._session
     try:
-        if getattr(service, "_em_interrupt_activity", False):
-            from google.genai.types import ActivityEnd
-            service._em_interrupt_activity = False
-            await session.send_realtime_input(activity_end=ActivityEnd())
         service._em_drop_response = True
         await session.send_realtime_input(text=peer_note_text(notes))
     except Exception as error:
@@ -998,32 +1333,160 @@ def is_prompt(frame):
 
 
 async def flush_prompt(service, now=None):
-    """Send the waiting prompt if the model is idle. Never raises."""
+    """Send the waiting prompt if the model is idle. Never raises.
+
+    A sent prompt is kept in `_em_prompt_sent` until the model's turn for it
+    completes (prompt_answered), so a session lost in between gives it back
+    (prompt_lost) instead of losing it.
+    """
     import time
     pending = getattr(service, "_em_prompt", None)
     if not pending:
         return False
     now = time.monotonic() if now is None else now
-    at, text = pending
+    at, text = pending[0], pending[1]
+    tries = pending[2] if len(pending) > 2 else 0
     if now - at > PROMPT_WAIT_S:
         service._em_prompt = None    # the controller's session has timed out by now
         return False
-    if peer_idle_problem(service) is not None:
+    problem = peer_idle_problem(service)
+    if problem == INTERRUPT_OPEN:
+        # A window left open by a barge that never became speech: start a
+        # clean (resumed) session, where it is sent from _handle_session_ready.
+        _reconnect_for_prompt(service, at)
+        return False
+    if problem is not None:
         return False
     from loguru import logger
     service._em_prompt = None
     session = service._session
     try:
-        if getattr(service, "_em_interrupt_activity", False):
-            from google.genai.types import ActivityEnd
-            service._em_interrupt_activity = False
-            await session.send_realtime_input(activity_end=ActivityEnd())
         service._em_drop_response = False
-        await session.send_realtime_input(text=PROMPT_NOTE.format(text=text))
+        service._em_prompt_sent = (at, text, tries + 1)
+        await session.send_realtime_input(
+            text=(PROMPT_AGAIN if tries else "") + PROMPT_NOTE.format(text=text))
     except Exception as error:
+        service._em_prompt_sent = None
         logger.warning("Controller prompt not sent ({})", type(error).__name__)
         return False
-    logger.info("Controller prompt: asked the model to speak first ({} chars)", len(text))
+    logger.info("Controller prompt: asked the model to speak first ({} chars{})",
+                len(text), "" if tries == 0 else ", sent again after the session was lost")
+    return True
+
+
+# Gemini Live closes a session ~120 s after each (re)connect with "1008 client inactivity",
+# whatever happens in it (docs/history/controller.md, 2026-11-23: a close at exactly 120 s cut
+# a reply 3 s in, and with no resumption handle the turn was lost). Agreed that day: renew an
+# IDLE session before the mark, so a turn never starts in a session about to be closed. From
+# RENEW_AT_S the session is renewed at the first idle second, until RENEW_BY_S; a turn running
+# all that time is left alone (never renewed mid-turn). Only with a resumption handle, so the
+# renewed session keeps the conversation; a reconnect costs ~0.6 s and happens anyway at 120 s.
+IDLE_RENEW_AT_S = 90.0
+IDLE_RENEW_BY_S = 114.0
+
+
+def renewal_problem(service):
+    """Why the session cannot be renewed now, or None. Pure: reads the service's state only."""
+    problem = peer_idle_problem(service)
+    if problem is not None:
+        return problem
+    if not getattr(service, "_session_resumption_handle", None):
+        return "no resumption handle"
+    if getattr(service, "_em_tools_busy", 0) or getattr(service, "_em_activity_open", False):
+        return "turn in progress"
+    if getattr(service, "_em_prompt", None) or getattr(service, "_em_prompt_sent", None):
+        return "prompt waiting"
+    return None
+
+
+def arm_idle_renewal(service):
+    """Session ready: start its renewal clock (replacing the last session's)."""
+    cancel_idle_renewal(service)
+    loop = asyncio.get_running_loop()
+    service._em_session_at = loop.time()
+    service._em_renewal = loop.create_task(_renew_when_idle(service, service._em_session_at))
+
+
+def cancel_idle_renewal(service):
+    task = getattr(service, "_em_renewal", None)
+    if task is not None and task is not asyncio.current_task() and not task.done():
+        task.cancel()
+    service._em_renewal = None
+
+
+async def _renew_when_idle(service, started, at_s=IDLE_RENEW_AT_S, by_s=IDLE_RENEW_BY_S, step_s=1.0):
+    loop = asyncio.get_running_loop()
+    await asyncio.sleep(max(0.0, started + at_s - loop.time()))
+    while loop.time() - started < by_s:
+        if getattr(service, "_em_session_at", None) != started:
+            return                                  # a newer session has its own clock
+        if renewal_problem(service) is None:
+            reconnect = getattr(service, "_reconnect", None)
+            if reconnect is None:
+                return
+            from loguru import logger
+            logger.info("Gemini Live: renewing the idle session {:.0f}s in, before its 120 s close",
+                        loop.time() - started)
+            # Its own task: the reconnect's disconnect cancels this one (cancel_idle_renewal).
+            service._em_renew_reconnect = loop.create_task(reconnect())
+            return
+        await asyncio.sleep(step_s)
+
+
+def _reconnect_for_prompt(service, at):
+    """Reconnect in its own task: flush_prompt runs inside the connection task
+    (turn_complete), which a disconnect cancels. _disconnect clears the window.
+    Once per prompt (`at` names it), so a reconnect that fails cannot loop."""
+    reconnect = getattr(service, "_reconnect", None)
+    if reconnect is None or getattr(service, "_em_prompt_reconnected_for", None) == at:
+        return
+    service._em_prompt_reconnected_for = at
+    from loguru import logger
+    logger.info("Controller prompt: an interrupt window is open; reconnecting to send it into a clean session")
+    service._em_prompt_reconnect = asyncio.get_running_loop().create_task(reconnect())
+
+
+# Said ahead of a prompt sent again after its session was lost. A resumed
+# session can still hold the first copy (field 2026-11-23: a report sent again
+# after a 1007 was read out a second time on the user's next turns, and one
+# from the night before after the next morning's), so the model is told the
+# two are one message.
+PROMPT_AGAIN = ("The connection dropped, so this is sent again. If you already have this same "
+                "message, it is one message: answer it once and never again. ")
+
+# A prompt is sent again at most this many times after its session is lost.
+PROMPT_RETRIES = 1
+
+
+def prompt_answered(service):
+    """The model completed a turn: a prompt sent before it has had its answer."""
+    service._em_prompt_sent = None
+
+
+def prompt_lost(service):
+    """The session closed before the prompt's turn completed: keep it for the next one.
+
+    Field log 2026-11-15, 21:04:17: the first prompt ever sent in the field (a
+    PC task's question) was refused by Gemini Live 160 ms later with "1007
+    Precondition check failed", which closes the session. Pipecat reconnected
+    (resuming) in 0.7 s, but the prompt had already been taken, so the Echo
+    span for 30 s (the controller's think_timeout) and the question was never
+    heard. That session had an interrupt window open (closed with activity_end
+    just before the text), after a mid-turn reconnect without resumption at
+    21:04:03; which of those Gemini objected to is not established. A resumed
+    session starts with no window open, so the retry does not depend on it.
+    2026-11-23 settled it: the open window (interrupt_live_response).
+    """
+    sent = getattr(service, "_em_prompt_sent", None)
+    service._em_prompt_sent = None
+    if not sent or getattr(service, "_em_prompt", None):
+        return False
+    at, text, tries = sent
+    if tries > PROMPT_RETRIES:
+        from loguru import logger
+        logger.warning("Controller prompt lost with its session again; not sending it a third time")
+        return False
+    service._em_prompt = (at, text, tries)
     return True
 
 
@@ -1031,6 +1494,7 @@ async def take_prompt(service, frame):
     """Keep the newest prompt and send it now if idle, else at the next turn_complete."""
     import time
     service._em_prompt = (time.monotonic(), frame.text)
+    service._em_prompt_sent = None
     await flush_prompt(service)
 
 
