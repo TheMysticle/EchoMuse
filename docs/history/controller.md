@@ -691,6 +691,25 @@ after; not while a voice turn or a ringing timer owns the ring
   hold a session open that long at most; the Echo's endpoint, its own session
   limit and `SESSION_MAX_S` still end it. em_workflow.py's size baseline was
   raised 1517 -> 1534 for this.
+- **2026-11-18 — the answer to a question was chopped by its own gap filler.**
+  03:21-03:22, three answers after Claude asked something: Pipecat's ingress
+  windows held only 46-62% real samples while the user spoke, and arrived
+  every ~0.6 s for 1.04 s of audio (1.6x real time). `em_gapfill.next_frame`
+  (2026-11-17) sent silence whenever the next Echo frame was over 80 ms late,
+  and the frames' jitter exceeds that, so silence went BETWEEN words: the VAD
+  flipped every ~80 ms, Gemini heard "screen shop" for "screenshot", and
+  answers ended in made-up quiet. Now the audio received since gating is
+  counted against the wall clock and silence fills only once it is
+  `HOLD_S` (0.3 s) behind; the Echo's gate closes after 900 ms of quiet, so
+  a real pause is still heard as one.
+- **2026-11-18 — a thinking pause ended a Gemini Live request mid-sentence.**
+  Session 13 at 01:11:24: the Echo heard speech every second until 01:11:38,
+  but Pipecat's turn stop fired at 01:11:30.2 after ~0.5 s of quiet (Silero
+  `stop_secs` 0.3 + `user_speech_timeout` 0.2) and Gemini got only "Ask Claude
+  to respond to the "placeholder" email."; its reply then closed the mic.
+  Not the controller (it closes on the reply) and not the Echo's endpoint
+  (900 ms). `echomuse.TURN_PAUSE_S` 0.6 makes it 0.9 s in all, the Echo's own
+  `vadSilenceMs`, at ~0.4 s more latency per reply.
 - **2026-11-15 — the Claude tools were missing although the controller listed
   them.** The add-on caches each MCP server's tool list and the cache survived
   a controller restart: fetched at 17:54 before `claude_bridge_url` was set,
@@ -699,6 +718,76 @@ after; not while a voice turn or a ringing timer owns the ring
   pinned by `test_pipecat_adapter.py`). The tools stay on the controller rather
   than a Pipecat "Integration": only the controller knows which Echo asked,
   and it is the one that speaks the answer back there.
+- **2026-11-15 — the add-on's heard check refused ClaudeStart twice** with
+  "Ask Claude to 3D print a coffee tamper..." heard: a tool no family knew fell
+  through to "no target was said". The sixth narrow fix to it since 2026-11-01
+  (clarification chains, lost verbs, the previous turn's words, part of a
+  name), so the fallthrough itself changed: before refusing, a call passes if
+  its arguments repeat the transcript (`echoes`: at least two content words and
+  60% of them heard) or a distinctive word of the tool's own name was said
+  (`tool_named`). Both run after the family rules, so a device named with no
+  request ("Salon ja") is still refused; the recorded junk still is. The PC
+  tools got families (`pc`, `printer`), ClaudeStatus is read-only, and
+  ClaudeReply passes for 180 s after the controller has a PC question said
+  (`HeardState.prompted`), because an answer names nothing. Since 2026-12-05
+  the bridge declares all of this itself (`heard` hints, below).
+- **2026-12-05 — the bridge left this repository.** It holds the user's own
+  workflows (mail, schedule, channel), so it became a private repository and
+  this side became a generic adapter: the controller lists what the bridge's
+  `GET /bridge/tools` declares, forwards calls to `POST /bridge/tool`, and
+  says an event's own `say`. The add-on's allowlist and heard check had every
+  bridge tool hardcoded (names, families, read-only actions, the print
+  consent words, Polish stems for "Claude"); they now come from the bridge's
+  `heard` hints, handed over per session as `X-EchoMuse-Tool-Hints`. The
+  bridge keeps a parity test that runs the old cases, real tool names and
+  all, against this heard_check.py with its hints: all 46 decisions are
+  unchanged, and the same calls with no hints are refused.
+- **2026-11-15 — a request that began while Gemini Live reconnected was lost
+  whole** (20:42:45, 21:00:02). Gemini closes an idle session every couple of
+  minutes ("1008 Session closed due to client inactivity"); Pipecat reconnects
+  in ~0.6 s. A wake in that gap started the turn with `ready=False
+  session=False`: Pipecat sent no activity_start, dropped the audio until
+  ready, then streamed the rest into a window Gemini never opened, which
+  discards it; 8 s later the add-on reported response_timeout and the
+  controller backed off 30 s. `echomuse.send_user_audio` (the add-on's
+  `_send_user_audio`) holds a begun turn's audio while not ready (at most
+  5 s) and, once ready, sends activity_start, the pre-roll, the held audio,
+  then the live stream.
+- 2026-11-15: the first controller prompt in the field (a PC task's question
+  at 21:04:17) was refused by Gemini Live 160 ms after it was sent, "1007
+  Precondition check failed", which closes the session. Pipecat resumed in
+  0.7 s, but the prompt had already been taken: the Echo span until the
+  controller's think_timeout (30 s) and the question was never heard. Peer
+  notes, sent the same way, never drew a 1007 (four that day). That session
+  had an interrupt window open, closed with activity_end just before the
+  text, and had reconnected mid-turn WITHOUT resumption at 21:04:03 (history
+  re-seeded); which of the two Gemini objected to is **not established** (no
+  probe). The add-on now keeps a sent prompt until its turn completes and
+  sends it once more on the next session (`echomuse.prompt_lost`), which
+  starts with no window open.
+- 2026-11-15 21:25-21:27, the scoop: the 1007 came on EVERY prompt's first
+  send (two of two), each just after the Echo's previous conversation ended
+  with "stop", and the resend spoke both times (0.7 s later). So it is
+  reproducible, not a one-off; the cause is still not probed. Also:
+  - **The question's reply ended the session** instead of listening. A
+    prompt session sends no audio, so no "wake", so the add-on protocol kept
+    `stop_requested` from the last conversation's "stop" and marked the reply
+    terminal. The add-on now resets the turn on a prompt as a wake does
+    (`test_a_controller_prompt_opens_a_turn_so_its_reply_is_not_terminal`).
+  (Two more that day were the bridge's own, a new task started over a waiting
+  question and a print start that timed out; they moved with the bridge.)
+- 2026-11-23, after the open-interrupt-window fix (012aa476) went live at
+  14:05: no 1007 in the first conversation, and the reconnect-for-prompt path
+  ran once (14:08:48, the PC task's done update spoke in full). **The 1008
+  "client inactivity" close is a fixed ~120 s after each (re)connect, not
+  after idle time**: every close 13:53-14:12 lands 120 s after its connect,
+  and the one at 14:08:21.48 came exactly 120 s after 14:06:21.14 although
+  the user had been speaking 14:08:05-14:08:19 and a ClaudeStart result had
+  gone up 0.6 s earlier. It cut the first reply after 3 s of audio (what had
+  arrived before the close), and that reconnect carried no resumption handle
+  (the first session after a restart), so the turn's context was gone and
+  nothing finished it. Not yet fixed: a turn that crosses the 120 s mark
+  loses its reply; renewing an idle session before the mark would avoid it.
 
 ### HA entities beyond the voice satellite
 
@@ -848,6 +937,9 @@ or ValueError at construction).
     - **End of speech closes the session** (`on_thinking_esphome`), or ends the lock_mic stream of a button/follow-up turn with `mic_stop` — which on a private Echo returns it to local listening rather than stopping it. `_run_voice_locked`'s finally closes any session still open, on every exit path.
     - **Session audio is routed by `SessionRouter`, never by `oww_paused`.** It arrives on another socket from its `oww_wake`, before or after it; the router holds it, then `_run_voice_locked(session=)` delivers it AFTER the stale-frame drain. A flag-routed frame on the wrong side of a flip became the start of the next command.
     - **Follow-up questions use the bounded turn stream** (`mic_stop` + `mic_start_turn`), exactly as the button does — there is no controller-opened session.
+    - 2026-11-16, Pipecat, 19:05:41: **the Echo's endpointer is not taken on an answer to a question** (`device_endpoint` ignores it while `follow_up_stream`). After a 28 s PC-task update that asked something, the Echo ended the answer 2.2 s in while the add-on's Silero still heard speech (its last window was a quarter digital silence: the padding), and the answer was lost. The endpointer's reference is the seconds before the turn, which on a follow-up are the Echo's own reply. The server's detector ends such a turn and the reply's first audio closes the stream (`close_uplink("reply")`), as on any Echo whose endpointer is not warm. Device logs for that session were not read (no route from the bench to the Echo's log), so whether its reference was warm from the reply's tail is inferred, not seen.
+    - 2026-11-16, Pipecat, 19:05:44: Gemini asked a follow-up in that same exchange without calling `EchoMuseRequestContinuation`, and the session ended. **A reply ending in "?" opens the answer only within 180 s of a controller prompt** (`va_pipecat_protocol._asks_after_prompt`, stamped by `va_pipecat` after the prompt's own wake, cleared by a real wake). Outside a prompt's conversation punctuation stays no reason to listen (`test_continuation_requires_explicit_request_not_reply_punctuation`, from e152eb85).
+    - 2026-11-17, Pipecat, 21:37:16: **the gaps in an answer's turn stream are filled with silence** (`em_gapfill`, used by the uplink sender while `follow_up_stream`). That stream is gated on speech by the Echo: after `vadSilenceMs` (900 ms) of quiet it sends end of speech and stops sending until the talker resumes. With no audio at all, Pipecat's VAD controller logged "no audio received while speaking, forcing speech stop" and ended the turn, so "you can delete the old draft ..." was cut 2.5 s in (transcribed "the old giraffe"). Ignoring the Echo's end of speech on an answer (19:05:41 above) left the server to decide; it can only decide by hearing the quiet, which a wake session carries and a gated stream did not. Digital silence only, one 80 ms frame per 80 ms, and only until the uplink closes.
     - **Controller-only measurements are absent, not zero**: `ctrl_wake_score` is not recorded (and no "controller MISS" is logged), `owwNearMisses` is null, `noise_floor` comes from the Echo's `floor` on each wake.
 
     On the stream path, openwakeword (ONNX) runs in a thread executor per device on `mic_queue`. **The scorer bounds its own lag by how long a frame WAITED, never by queue size** (#946, `em_listen.skip_backlog`): a frame more than 1s old is dropped with everything that arrived before the last 0.5s, and the model is spliced rather than reset. The queue holds 5.12s and drops the oldest when full, so one stall used to leave a scorer only just faster than real time permanently full — every wake scored ~5s late on a Pi scoring four Dots, and a late claim lost arbitration to a farther Echo. A smaller queue would not fix it: it would only make the standing lag shorter. What stalls the scorer is not addressed: it shares the default executor with DB reads. When 2+ Echoes can claim, `em_arbiter.py` holds the first claim until `ARB_HOLD_S` (250ms) after it was HEARD, collects every claim heard within `wakeArbitrationMs` (default 700, 0 = off), and `pick()` chooses **the loudest, with no margin** (Wil, 2026-10-05 and 10-06, #747): what has to be right is the room, between rooms the lead is 10dB or more, and inside one room nobody minds which Echo answers. Time was measured as noise on 2026-10-06 (one word, three Echoes side by side, reported 89-224ms apart) and decides only when levels cannot be compared. Each claim carries its capture time (arrival − device-reported age − half the smoothed RTT) and the wake's averaged level from `em_wakelevel` (post-AEC, AGC never on the wake stream, mic gain divided out). Losers stand down and log "Wake ceded"; the claim is released at turn end. Loudness decides only when it can be trusted: the contest falls back to earliest-heard when a level is missing (older firmware), when any claim was heard over that Echo's own playback (every barge-in), or when MICPGA/digital gain differ between the Echoes, because those are still inside the reading. **Why time alone was not enough:** the scorer works in 80ms frames, so at close range hearing order is frame alignment; in #747's twelve contested wakes the nearest Echo heard the word 54–164ms AFTER the winner in four, and was 11–26dB louder than every other in all twelve. **History, so it is not undone by reflex:** until 2026-07-20 this waited ~364ms on every wake and ranked by SNR at detection, which could not tell Echoes apart (0.9/1.15/0.93) and picked a worse transcript; first-detector-wins replaced it with no wait. On 2026-09-24 a MIXED fleet got a 250ms hold granting the earliest heard, after an Echo 10m away took a barge-in from one a metre away by 16ms of arrival. The present rule is not the SNR design back again: it measures a quantity that separates Echoes by 11dB or more and keeps time as the answer whenever it does not. **Not handled:** a weak microphone reads quiet and loses to a louder Echo further away; the fix is the per-Echo check against its other six mics (#731), not a wider margin. The 6dB margin and whether to trust a reading taken over playback are unmeasured on our own Echoes as of 2026-10-05.
@@ -1105,6 +1197,8 @@ with no way for the user to tell which they had.
 
     **`DATA_RECONNECT_GRACE_S`** (3s) rides out a brief data-plane drop instead of discarding the rest of the audio (#28). The budget is per STREAM, armed by `begin_data_stream()` and spent down by `send_data` — **never per frame**: `send_data` runs once per audio period, so a per-frame wait makes a genuinely-gone device stall every remaining frame in turn, draining a stream for hours while holding the voice lock.
 4. **Speaker** — the wire carries **mono** 48kHz; `_fetch_tts_audio` decodes at the wire rate (the satellite declares `supported_formats` 48k/mono/FLAC so HA transcodes at source when it can; ffmpeg resamples otherwise — no numpy resample step anymore). The device duplicates L=R at the ALSA write (stereo ALSA config is an I2S/codec constraint, not a wire one). Device buffers ~5.5s (`audioChanDepth`) and holds playback until ~1s is queued or EOS arrives (`primePeriods`) — WiFi-stall protection for marginal links
+
+- **2026-11-22 — a grouped Echo's music came back up under its partner's long reply.** Reported as music on the other Echo in the group not ducking fully, or not every time, while a PC task report was read by Pipecat. Cause, found by reading the code (no field log yet): the partner is held ducked by the controller (`_peer_holds`, sent once), and a wake crossing on it (the report's own speech can cross it) ran `LocalDuck.Start`, which re-armed its 5s release over the confirmed duck. The controller sends `duck` only when its wire state changes, so nothing re-confirmed it: the close (no keepDuck) lifted it at once, or the 5s hold did. Fixed both ways: `LocalDuck` remembers the controller's on (`Controller(on)`) and a crossing leaves it alone; the controller restates ON after any `listen_close` on an Echo it holds ducked (`em_player.reassert_duck`) and when an Echo's first own owner arrives while it is down only for another's turn (a restatement, never a bounce) so existing firmware is covered too.
 
 ## Sendspin: the music plane's second producer never crosses the controller
 
