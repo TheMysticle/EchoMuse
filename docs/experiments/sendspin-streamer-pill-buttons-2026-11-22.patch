@@ -1,0 +1,36 @@
+--- a/index.html
++++ b/index.html
+@@ -168,12 +168,10 @@
+ .sw input:disabled ~ * { opacity: .45; }
+ 
+ /* connected button group (segmented) */
+-.seg { display: flex; gap: 2px; background: transparent; }
++.seg { display: flex; gap: 6px; background: transparent; }
+ .seg button { flex: 1; border: 0; cursor: pointer; min-height: 44px; padding: 0 12px; background: var(--highest); font-weight: 600; font-size: 14px;
+-  border-radius: 8px; transition: border-radius .35s var(--spring), background-color .2s, color .2s; white-space: nowrap; }
+-.seg button:first-child { border-radius: 999px 8px 8px 999px; }
+-.seg button:last-child { border-radius: 8px 999px 999px 8px; }
+-.seg button:only-child { border-radius: 999px; }
++  border-radius: 999px; transition: background-color .2s, color .2s; white-space: nowrap; }
++
+ .seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
+ .seg button:disabled { opacity: .5; cursor: default; }
+ .seg.small button { min-height: 36px; font-size: 13px; }
+--- a/content.html
++++ b/content.html
+@@ -169,12 +169,10 @@
+ .sw input:disabled ~ * { opacity: .45; }
+ 
+ /* connected button group (segmented) */
+-.seg { display: flex; gap: 2px; background: transparent; }
++.seg { display: flex; gap: 6px; background: transparent; }
+ .seg button { flex: 1; border: 0; cursor: pointer; min-height: 44px; padding: 0 12px; background: var(--highest); font-weight: 600; font-size: 14px;
+-  border-radius: 8px; transition: border-radius .35s var(--spring), background-color .2s, color .2s; white-space: nowrap; }
+-.seg button:first-child { border-radius: 999px 8px 8px 999px; }
+-.seg button:last-child { border-radius: 8px 999px 999px 8px; }
+-.seg button:only-child { border-radius: 999px; }
++  border-radius: 999px; transition: background-color .2s, color .2s; white-space: nowrap; }
++
+ .seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
+ .seg button:disabled { opacity: .5; cursor: default; }
+ .seg.small button { min-height: 36px; font-size: 13px; }

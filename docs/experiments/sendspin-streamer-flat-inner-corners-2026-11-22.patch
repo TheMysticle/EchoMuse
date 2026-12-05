@@ -1,0 +1,30 @@
+--- a/index.html
++++ b/index.html
+@@ -170,10 +170,10 @@
+ /* connected button group (segmented) */
+ /* A connected group: the group is the rounded shape and clips its buttons, so the outer ends are
+    exactly round at any height (999px corners on a button get scaled down with all four corners,
+-   which squared off the inner ones), and the inner corners stay small. Selection is colour only. */
++   which squared off the inner ones). Inner corners are flat (the user, 2026-11-22). Selection is colour only. */
+ .seg { display: flex; gap: 2px; border-radius: 999px; overflow: hidden; }
+ .seg button { flex: 1; border: 0; cursor: pointer; min-height: 44px; padding: 0 12px; background: var(--highest); font-weight: 600; font-size: 14px;
+-  border-radius: 6px; transition: background-color .2s, color .2s; white-space: nowrap; }
++  border-radius: 0; transition: background-color .2s, color .2s; white-space: nowrap; }
+ .seg button:focus-visible { outline: 3px solid var(--on-surface); outline-offset: -3px; }
+ 
+ .seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
+--- a/content.html
++++ b/content.html
+@@ -171,10 +171,10 @@
+ /* connected button group (segmented) */
+ /* A connected group: the group is the rounded shape and clips its buttons, so the outer ends are
+    exactly round at any height (999px corners on a button get scaled down with all four corners,
+-   which squared off the inner ones), and the inner corners stay small. Selection is colour only. */
++   which squared off the inner ones). Inner corners are flat (the user, 2026-11-22). Selection is colour only. */
+ .seg { display: flex; gap: 2px; border-radius: 999px; overflow: hidden; }
+ .seg button { flex: 1; border: 0; cursor: pointer; min-height: 44px; padding: 0 12px; background: var(--highest); font-weight: 600; font-size: 14px;
+-  border-radius: 6px; transition: background-color .2s, color .2s; white-space: nowrap; }
++  border-radius: 0; transition: background-color .2s, color .2s; white-space: nowrap; }
+ .seg button:focus-visible { outline: 3px solid var(--on-surface); outline-offset: -3px; }
+ 
+ .seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }

@@ -1,0 +1,549 @@
+--- a/content.html
++++ b/content.html
+@@ -1,72 +1,477 @@
+ <!doctype html>
+-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
++<html lang="en">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
++<meta name="theme-color" content="#fff8f6" media="(prefers-color-scheme: light)">
++<meta name="theme-color" content="#1a110f" media="(prefers-color-scheme: dark)">
+ <title>Content Detector</title>
++<!-- 2026-11-22 redesign to match the streamer's page (same shell and colours; the CSS
++     above the marker is that page's, copied so each page stays one file). Same routes as
++     before: /content/data, /content/log (read from an offset), /content/sample/<name>,
++     POST /content/mark, /content/saving, /content/clear. Refreshes every 15 s, never
++     while a clip is playing. -->
+ <style>
+-:root{--bg:#f7f7f5;--card:#fff;--fg:#1d1f21;--mute:#666b70;--line:#dcdcd8;--music:#7a4fd0;--speech:#16836b;--other:#a8abb0;--bad:#b3261e;--good:#16836b}
+-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17181a;--card:#212326;--fg:#ececea;--mute:#a0a4a9;--line:#3a3d41;--music:#a98bf0;--speech:#4cc3a6;--other:#6d7176;--bad:#f2857c;--good:#4cc3a6}}
+-:root[data-theme="dark"]{--bg:#17181a;--card:#212326;--fg:#ececea;--mute:#a0a4a9;--line:#3a3d41;--music:#a98bf0;--speech:#4cc3a6;--other:#6d7176;--bad:#f2857c;--good:#4cc3a6}
+-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif;padding:16px}
+-main{max-width:860px;margin:auto}h1{font-size:22px;margin:0 0 4px}.mute{color:var(--mute)}a{color:inherit}
+-.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin:14px 0}
+-.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.stat b{display:block;font-size:20px}.stat{min-width:120px}
+-#strip,#lstrip{display:flex;height:30px;border-radius:4px;overflow:hidden;background:var(--line)}#lstrip{height:12px}#strip i,#lstrip i{flex:1 1 0;min-width:0}
+-.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 12px}.legend i:first-child{margin-left:0}
+-.clip{border-top:1px solid var(--line);padding:12px 0}.clip:first-child{border-top:0}.tag{font-weight:600}.top{font-size:13px;color:var(--mute)}
+-audio{width:100%;height:36px;margin:8px 0}button,select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px;padding:5px 11px;cursor:pointer}
+-button.on{border-color:currentColor;font-weight:600}button.right.on{color:var(--good)}button.wrong.on{color:var(--bad)}.danger{color:var(--bad)}
+-</style></head><body><main>
+-<h1>Content detector</h1><div class="mute">The detector's decision chooses the preset only while AI switching is on. <a href="/">Back to the streamer</a></div>
+-<div class="card"><div class="row" id="stats"></div></div>
+-<div class="card"><div class="row" style="justify-content:space-between"><b>Timeline</b><select id="range"><option value="3600">Last hour</option><option value="21600">Last 6 hours</option><option value="86400" selected>Last 24 hours</option><option value="604800">Last 7 days</option></select></div>
+-<div class="mute" style="font-size:13px;margin-top:10px">Decision</div><div id="strip" role="img" aria-label="The decision over time"></div>
+-<div class="mute" style="font-size:13px;margin-top:6px">Label of each window</div><div id="lstrip" role="img" aria-label="Window labels over time"></div>
+-<div class="row mute" style="justify-content:space-between;font-size:13px"><span id="from"></span><span id="to"></span></div>
+-<div class="legend mute" style="font-size:13px;margin-top:6px"><i style="background:var(--music)"></i>Music <i style="background:var(--speech)"></i>Speech, or decision not music <i style="background:var(--other)"></i>Other</div></div>
+-<div class="card"><b>Preset switches</b><div id="switches" class="mute" style="margin-top:6px"></div></div>
+-<div class="card"><div class="row" style="justify-content:space-between"><b>Saved clips</b><span class="row"><label><input type="checkbox" id="saving"> Save clips</label><select id="filter"><option value="all">All</option><option value="decision changed">Decision changes</option><option value="unmarked">Not marked yet</option><option value="wrong">Marked wrong</option></select><button class="danger" id="clear">Delete all clips</button></span></div>
+-<div id="clips" style="margin-top:6px"></div></div>
+-</main><script>
+-const $=id=>document.getElementById(id);let D=null;
+-const css={music:'var(--music)',speech:'var(--speech)',other:'var(--other)'};
+-const when=t=>new Date(t*1000).toLocaleString([], {weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+-const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+-function stat(k,v){return `<div class="stat"><b>${esc(v)}</b><span class="mute">${esc(k)}</span></div>`}
+-function render(){
+-  if(!D)return;const r=D.records,last=r[r.length-1];const win=+$('range').value,now=Date.now()/1000,from=now-win;
+-  const inr=r.filter(x=>x.t>=from),m=inr.filter(x=>x.decision==='music').length;
+-  const right=Object.values(D.marks).filter(v=>v==='right').length,wrong=Object.values(D.marks).filter(v=>v==='wrong').length;
+-  const cpu=last&&last.up_s?(100*last.cpu_s/last.up_s).toFixed(2)+'%':'-';
+-  $('stats').innerHTML=stat('Decision now',last?last.decision:'nothing yet')+stat('Decision was music',inr.length?Math.round(100*m/inr.length)+'%':'-')+stat('Your marks',right+wrong?`${right} right, ${wrong} wrong`:'none')+stat('Worker CPU, one thread',cpu)+stat('Clip storage',`${(D.bytes/1048576).toFixed(0)} of ${(D.capBytes/1048576).toFixed(0)} MB`);
+-  $('saving').checked=D.saving;
+-  const n=Math.min(240,Math.max(60,Math.floor($('strip').clientWidth/3)));
+-  const paint=(el,key,cols)=>{const b=Array.from({length:n},()=>({}));
+-    for(const x of inr){const i=Math.min(n-1,Math.floor((x.t-from)/win*n));b[i][key(x)]=(b[i][key(x)]||0)+1}
+-    el.innerHTML=b.map(c=>{const k=Object.keys(c).sort((p,q)=>c[q]-c[p])[0];return `<i style="background:${k?cols[k]:'transparent'}"></i>`}).join('')};
+-  paint($('strip'),x=>x.decision,{music:'var(--music)','not music':'var(--speech)'});
+-  paint($('lstrip'),x=>x.label,css);
+-  const sw=(D.switches||[]).slice().reverse().slice(0,20);
+-  $('switches').innerHTML=sw.map(x=>`<div>${when(x.t)}: to ${esc(x.to)} (${esc(x.why)})</div>`).join('')||'None yet.';
+-  $('from').textContent=when(from);$('to').textContent='now';
+-  const f=$('filter').value;let cl=r.filter(x=>x.sample).reverse();
+-  if(f==='decision changed')cl=cl.filter(x=>x.why===f);if(f==='unmarked')cl=cl.filter(x=>!D.marks[x.sample]);if(f==='wrong')cl=cl.filter(x=>D.marks[x.sample]==='wrong');
+-  const openNow=document.querySelector('audio:not([paused])');
+-  $('clips').innerHTML=cl.slice(0,100).map(x=>{const v=D.marks[x.sample];const q=encodeURIComponent(x.sample);return `<div class="clip" data-s="${esc(x.sample)}"><div><span class="tag">Decision: ${esc(x.decision)}</span> <span class="mute">· label: ${esc(x.label)} · ${esc(x.model||'yamnet')} · ${when(x.t)} · ${esc(x.why||'')}</span></div>
+-  <div class="top">music ${x.music.toFixed(2)}, speech ${x.speech.toFixed(2)}${x.yam_music==null?'':` (YAMNet ${x.yam_music.toFixed(2)}, ${x.yam_speech.toFixed(2)})`} · ${esc((x.top||[]).join(', '))} · ${x.rms_db} dB</div>
+-  <audio controls preload="none" src="/content/sample/${q}"></audio>
+-  <div class="row"><button class="right ${v==='right'?'on':''}" data-v="right">Decision right</button><button class="wrong ${v==='wrong'?'on':''}" data-v="wrong">Decision wrong</button></div></div>`}).join('')||'<div class="mute" style="padding:12px 0">No clips here yet. They appear once the TV has sound.</div>';
+-}
+-let rows=[],logFrom=0;
+-async function load(){if(document.querySelector('#clips audio')&&[...document.querySelectorAll('#clips audio')].some(a=>!a.paused))return;try{
+-  const lr=await fetch('/content/log?from='+logFrom);const text=await lr.text();
+-  if(lr.headers.get('X-Log-Reset')==='1')rows=[];
+-  logFrom=+lr.headers.get('X-Log-Next')||0;
+-  for(const l of text.split('\n')){if(!l)continue;try{rows.push(JSON.parse(l))}catch(e){}}
+-  D=await (await fetch('/content/data')).json();const have=new Set(D.clips);
+-  D.records=rows.map(r=>r.sample&&!have.has(r.sample)?{...r,sample:undefined}:r);render()}catch(e){}}
+-const post=(p,b)=>fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
+-$('clips').addEventListener('click',async e=>{const v=e.target.dataset.v;if(!v)return;const s=e.target.closest('.clip').dataset.s;const nv=D.marks[s]===v?null:v;await post('/content/mark',{sample:s,verdict:nv});if(nv)D.marks[s]=nv;else delete D.marks[s];render()});
+-$('range').onchange=render;$('filter').onchange=render;
+-$('saving').onchange=async()=>{await post('/content/saving',{on:$('saving').checked});load()};
+-$('clear').onclick=async()=>{if(confirm('Delete every saved clip? This cannot be undone.')){await post('/content/clear');load()}};
+-load();setInterval(load,15000);
+-</script></body></html>
++:root {
++  --primary:#9c4426; --on-primary:#fff; --primary-c:#ffdbcf; --on-primary-c:#3a0b00;
++  --secondary-c:#f8ddd3; --on-secondary-c:#2c160e;
++  --tertiary:#5f6131; --tertiary-c:#e5e6ab; --on-tertiary-c:#1c1d00;
++  --surface:#fff8f6; --lowest:#fff; --low:#fff1ec; --container:#fceae4; --high:#f6e4de; --highest:#f1dfd9;
++  --on-surface:#231917; --on-surface-v:#53433f; --outline:#85736e; --outline-v:#d8c2bc;
++  --inverse:#392e2b; --on-inverse:#ffede8;
++  --ok:#2c6a2e; --ok-c:#c9efc3; --on-ok-c:#002204;
++  --warn:#7d5700; --warn-c:#ffdea8; --on-warn-c:#271900;
++  --err:#ba1a1a; --err-c:#ffdad6; --on-err-c:#410002;
++  --spring: cubic-bezier(.34,1.45,.5,1);
++  --ease: cubic-bezier(.2,0,0,1);
++  color-scheme: light;
++}
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) {
++    --primary:#ffb59c; --on-primary:#5c1a04; --primary-c:#7b2f14; --on-primary-c:#ffdbcf;
++    --secondary-c:#5d4037; --on-secondary-c:#ffdbcf;
++    --tertiary:#c9ca91; --tertiary-c:#474920; --on-tertiary-c:#e5e6ab;
++    --surface:#1a110f; --lowest:#140c0a; --low:#231917; --container:#271d1b; --high:#322825; --highest:#3d3230;
++    --on-surface:#f1dfd9; --on-surface-v:#d8c2bc; --outline:#a08c87; --outline-v:#53433f;
++    --inverse:#f1dfd9; --on-inverse:#392e2b;
++    --ok:#8fd88a; --ok-c:#0f5216; --on-ok-c:#c9efc3;
++    --warn:#f5bd4f; --warn-c:#5e4100; --on-warn-c:#ffdea8;
++    --err:#ffb4ab; --err-c:#93000a; --on-err-c:#ffdad6;
++    color-scheme: dark;
++  }
++}
++* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
++html, body { margin: 0; background: var(--surface); color: var(--on-surface); }
++body { font: 15px/1.45 "Inter", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif; min-height: 100dvh; }
++button, input, select { font: inherit; color: inherit; }
++a { color: var(--primary); }
++.muted { color: var(--on-surface-v); }
++.num { font-variant-numeric: tabular-nums; }
++
++/* ---------- shell: bottom bar (phone) · rail (tablet) · two panes (wide) ---------- */
++.app { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100dvh; }
++.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px;
++  padding: max(12px, env(safe-area-inset-top)) 16px 12px; background: var(--surface); }
++.top h1 { font-size: 22px; font-weight: 650; margin: 0; flex: 1; letter-spacing: -.01em; }
++.brand { width: 40px; height: 40px; border-radius: 14px; display: grid; place-items: center;
++  background: var(--primary-c); color: var(--on-primary-c); transition: border-radius .6s var(--spring); }
++.live .brand { border-radius: 50%; animation: breathe 2.4s var(--ease) infinite; }
++@keyframes breathe { 50% { border-radius: 38% 62% 55% 45% / 45% 40% 60% 55%; transform: rotate(8deg); } }
++main { padding: 0 16px calc(96px + env(safe-area-inset-bottom)); max-width: 1180px; width: 100%; margin: 0 auto; }
++.nav { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-around;
++  padding: 12px 8px max(16px, env(safe-area-inset-bottom)); background: var(--container); }
++.nav a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; text-decoration: none;
++  color: var(--on-surface-v); font-size: 12px; font-weight: 600; letter-spacing: .01em; }
++.nav a .pill { width: 56px; height: 32px; border-radius: 16px; display: grid; place-items: center;
++  transition: background-color .2s var(--ease), width .35s var(--spring); }
++.nav a[aria-current="page"] { color: var(--on-surface); }
++.nav a[aria-current="page"] .pill { background: var(--secondary-c); color: var(--on-secondary-c); width: 64px; }
++.nav svg { width: 24px; height: 24px; }
++.nav .dot { position: absolute; margin: -14px 0 0 22px; width: 8px; height: 8px; border-radius: 50%; background: var(--err); display: none; }
++.nav a.alert .dot { display: block; }
++.view { display: none; }
++.view.on { display: block; animation: enter .38s var(--spring); }
++@keyframes enter { from { opacity: 0; transform: translateY(14px) scale(.985); } }
++
++@media (min-width: 600px) {
++  .app { grid-template-columns: 88px minmax(0, 1fr); grid-template-rows: auto 1fr; align-content: start; }
++  .nav { position: sticky; top: 0; height: 100dvh; flex-direction: column; justify-content: flex-start; gap: 14px;
++    padding: 20px 0; background: var(--surface); grid-row: 1 / span 2; }
++  .nav a { flex: 0; }
++  .top { grid-column: 2; padding: 20px 24px 12px; max-width: 1180px; width: 100%; margin: 0 auto; }
++  main { grid-column: 2; padding-bottom: 40px; padding-inline: 24px; }
++}
++@media (min-width: 1200px) {
++  /* One-column pages keep a readable width; the title lines up with them. */
++  .view[data-v="sound"], .view[data-v="settings"] { max-width: 760px; margin-inline: auto; }
++  .app:has(.view[data-v="sound"].on) .top, .app:has(.view[data-v="settings"].on) .top { max-width: 808px; }
++  /* Wide: Now and Speakers side by side; the Speakers button is not needed. */
++  .nav a[data-v="speakers"] { display: none; }
++  .wide-pair { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 24px; align-items: start; }
++  .view[data-v="speakers"].paired { display: block; animation: none; }
++  .view[data-v="speakers"] .back-title { display: none; }
++}
++
++/* ---------- surfaces ---------- */
++.card { background: var(--low); border-radius: 28px; padding: 20px; }
++.card + .card, .stack > * + * { margin-top: 16px; }
++.card.tonal { background: var(--container); }
++h2 { font-size: 14px; font-weight: 650; letter-spacing: .02em; margin: 0 0 12px; color: var(--on-surface-v); }
++h2.big { font-size: 22px; letter-spacing: -.01em; color: var(--on-surface); margin-bottom: 4px; }
++.sub { font-size: 13px; color: var(--on-surface-v); margin: 0 0 14px; }
++.hint { font-size: 13px; color: var(--on-surface-v); margin: 8px 0 0; }
++.banner { display: flex; gap: 12px; align-items: flex-start; border-radius: 20px; padding: 14px 16px; font-size: 14px; margin-top: 16px; }
++.banner.err { background: var(--err-c); color: var(--on-err-c); }
++.banner.warn { background: var(--warn-c); color: var(--on-warn-c); }
++.banner[hidden] { display: none; }
++
++/* ---------- hero ---------- */
++.hero { position: relative; overflow: hidden; border-radius: 36px; padding: 22px 22px 20px;
++  background: var(--highest); transition: background-color .5s var(--ease), border-radius .6s var(--spring); }
++.live .hero { background: var(--primary-c); color: var(--on-primary-c); border-radius: 48px 28px 48px 28px; }
++.hero .state { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; font-size: 14px;
++  padding: 6px 14px 6px 10px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); }
++.hero .state i { width: 10px; height: 10px; border-radius: 50%; background: var(--outline); }
++.live .hero .state i { background: var(--ok); box-shadow: 0 0 0 0 var(--ok); animation: ping 1.8s infinite; }
++@keyframes ping { 70% { box-shadow: 0 0 0 9px transparent; } }
++.figure { display: flex; align-items: baseline; gap: 6px; margin: 18px 0 2px; }
++.figure b { font-size: clamp(64px, 18vw, 96px); line-height: .9; font-weight: 750; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
++.figure span { font-size: 20px; font-weight: 600; opacity: .8; }
++.figcap { font-size: 14px; opacity: .85; }
++.meter { margin-top: 20px; height: 40px; display: flex; gap: 3px; align-items: flex-end; }
++.meter i { flex: 1; border-radius: 4px; background: color-mix(in srgb, currentColor 14%, transparent); height: 20%;
++  transition: height .12s linear, background-color .12s linear; }
++.meter i.on { background: var(--ok); }
++.meter i.hot { background: var(--warn); }
++.meter i.clip { background: var(--err); }
++.meterlbl { display: flex; justify-content: space-between; font-size: 12px; opacity: .8; margin-top: 6px; }
++.go { margin-top: 20px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
++
++/* ---------- controls ---------- */
++.btn { border: 0; cursor: pointer; border-radius: 999px; min-height: 40px; padding: 0 20px; font-weight: 600;
++  display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--highest);
++  transition: border-radius .3s var(--spring), transform .25s var(--spring), background-color .2s; }
++.btn:active { border-radius: 12px; transform: scale(.97); }
++.btn:disabled { opacity: .45; cursor: default; }
++.btn.filled { background: var(--primary); color: var(--on-primary); }
++.btn.tonal { background: var(--secondary-c); color: var(--on-secondary-c); }
++.btn.danger { background: var(--err); color: var(--lowest); }
++.btn.text { background: transparent; color: var(--primary); padding: 0 12px; }
++.btn.xl { min-height: 64px; padding: 0 30px; font-size: 17px; border-radius: 22px; }
++.btn.xl:active { border-radius: 32px; }
++.btn svg { width: 22px; height: 22px; }
++.iconbtn { border: 0; background: transparent; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; display: grid; place-items: center; color: var(--on-surface-v); }
++.iconbtn:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
++.field { display: block; }
++.field > span { display: block; font-size: 12px; font-weight: 600; color: var(--on-surface-v); margin: 0 0 6px 4px; }
++.select, .input { width: 100%; min-height: 52px; border: 0; border-radius: 16px; padding: 0 16px; background: var(--highest);
++  outline: 2px solid transparent; transition: outline-color .15s; appearance: none; }
++.select { background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
++  background-position: calc(100% - 22px) 50%, calc(100% - 16px) 50%; background-size: 6px 6px; background-repeat: no-repeat; padding-right: 40px; }
++.select:focus, .input:focus { outline-color: var(--primary); }
++.select option, .select optgroup { background: var(--container); color: var(--on-surface); }
++.row { display: flex; gap: 10px; align-items: center; }
++.row > .grow { flex: 1; min-width: 0; }
++
++/* switch */
++.sw { display: flex; align-items: center; gap: 14px; cursor: pointer; padding: 8px 0; }
++.sw .t { flex: 1; min-width: 0; }
++.sw .t b { display: block; font-weight: 600; }
++.sw .t small { display: block; color: var(--on-surface-v); font-size: 13px; }
++.sw input { position: absolute; opacity: 0; pointer-events: none; }
++.sw .track { flex-shrink: 0; width: 52px; height: 32px; border-radius: 16px; background: var(--highest); border: 2px solid var(--outline);
++  position: relative; transition: background-color .2s, border-color .2s; }
++.sw .track::after { content: ""; position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 50%;
++  background: var(--outline); transition: all .35s var(--spring); }
++.sw input:checked + .track { background: var(--primary); border-color: var(--primary); }
++.sw input:checked + .track::after { left: 22px; top: 2px; width: 24px; height: 24px; background: var(--on-primary); }
++.sw input:focus-visible + .track { outline: 3px solid var(--primary); outline-offset: 2px; }
++.sw input:disabled ~ * { opacity: .45; }
++
++/* connected button group (segmented) */
++.seg { display: flex; gap: 2px; background: transparent; }
++.seg button { flex: 1; border: 0; cursor: pointer; min-height: 44px; padding: 0 12px; background: var(--highest); font-weight: 600; font-size: 14px;
++  border-radius: 8px; transition: border-radius .35s var(--spring), background-color .2s, color .2s; white-space: nowrap; }
++.seg button:first-child { border-radius: 22px 8px 8px 22px; }
++.seg button:last-child { border-radius: 8px 22px 22px 8px; }
++.seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-radius: 22px; }
++.seg button:disabled { opacity: .5; cursor: default; }
++.seg.small button { min-height: 36px; font-size: 13px; }
++
++/* slider */
++.slider { padding: 6px 0; }
++.slider .lbl { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
++.slider .lbl b { font-weight: 600; }
++.slider .lbl span { font-weight: 650; color: var(--primary); font-variant-numeric: tabular-nums; }
++input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; background: transparent; margin: 0; cursor: pointer; --p: 50%; }
++input[type=range]::-webkit-slider-runnable-track { height: 16px; border-radius: 8px;
++  background: linear-gradient(to right, var(--primary) 0 var(--p), var(--secondary-c) var(--p) 100%); }
++input[type=range]::-moz-range-track { height: 16px; border-radius: 8px; background: var(--secondary-c); }
++input[type=range]::-moz-range-progress { height: 16px; border-radius: 8px; background: var(--primary); }
++input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 6px; height: 40px; margin-top: -12px; border-radius: 3px;
++  background: var(--primary); border: 3px solid var(--low); box-sizing: content-box; transition: width .2s var(--spring); }
++input[type=range]:active::-webkit-slider-thumb { width: 3px; }
++input[type=range]::-moz-range-thumb { width: 4px; height: 40px; border-radius: 3px; background: var(--primary); border: 3px solid var(--low); }
++input[type=range]:disabled { opacity: .4; }
++
++/* chips */
++.chips { display: flex; flex-wrap: wrap; gap: 8px; }
++.chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 600;
++  background: var(--highest); color: var(--on-surface-v); }
++.chip.ok { background: var(--ok-c); color: var(--on-ok-c); }
++.chip.warn { background: var(--warn-c); color: var(--on-warn-c); }
++.chip.err { background: var(--err-c); color: var(--on-err-c); }
++.chip.pri { background: var(--tertiary-c); color: var(--on-tertiary-c); }
++
++/* ---------- speakers ---------- */
++.spk { background: var(--low); border-radius: 28px; padding: 16px; transition: background-color .3s, border-radius .4s var(--spring); }
++.spk + .spk { margin-top: 10px; }
++.spk.on { background: var(--container); border-radius: 32px 20px 32px 20px; }
++.spk-h { display: flex; align-items: center; gap: 12px; }
++.avatar { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; flex-shrink: 0;
++  background: var(--highest); color: var(--on-surface-v); transition: all .5s var(--spring); }
++.spk.on .avatar { background: var(--tertiary-c); color: var(--on-tertiary-c); border-radius: 50%; }
++.spk.ingroup .avatar { animation: breathe 3s var(--ease) infinite; }
++.avatar svg { width: 26px; height: 26px; }
++.spk-n { flex: 1; min-width: 0; }
++.spk-n b { display: block; font-size: 17px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.spk-n small { display: block; font-size: 12.5px; color: var(--on-surface-v); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.spk-b { display: grid; gap: 12px; margin-top: 14px; }
++.spk-b[hidden], .pair[hidden], [hidden] { display: none !important; }
++.spk .err { font-size: 13px; color: var(--err); margin-top: 10px; }
++.pair { display: grid; gap: 10px; background: var(--highest); border-radius: 20px; padding: 12px; }
++.spk-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
++.delayin { width: 96px; min-height: 40px; border-radius: 12px; text-align: right; }
++.mini { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
++.mini b { width: 110px; flex-shrink: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.mini input { flex: 1; }
++.mini span { width: 34px; text-align: right; font-weight: 650; color: var(--primary); }
++.add { display: flex; gap: 10px; margin-top: 16px; }
++.empty { text-align: center; padding: 28px 12px; color: var(--on-surface-v); }
++
++/* stats grid */
++.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
++@media (min-width: 600px) { .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
++.stat { background: var(--highest); border-radius: 20px; padding: 12px 14px; }
++.stat small { display: block; font-size: 12px; color: var(--on-surface-v); font-weight: 600; }
++.stat b { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
++.stat b em { font-style: normal; font-size: 13px; font-weight: 600; color: var(--on-surface-v); margin-left: 2px; }
++details.more { margin-top: 14px; }
++details.more summary { cursor: pointer; font-weight: 600; color: var(--primary); list-style: none; }
++details.more summary::-webkit-details-marker { display: none; }
++details.more p { font-size: 13.5px; color: var(--on-surface-v); }
++.toast { position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom)); transform: translate(-50%, 30px); opacity: 0;
++  background: var(--inverse); color: var(--on-inverse); border-radius: 12px; padding: 12px 18px; font-size: 14px; z-index: 20;
++  transition: all .35s var(--spring); pointer-events: none; max-width: calc(100% - 32px); }
++.toast.show { transform: translate(-50%, 0); opacity: 1; }
++@media (min-width: 600px) { .toast { bottom: 24px; } }
++@media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } }
++/* ---------- this page ---------- */
++:root { --music: var(--primary); --speech: #3d5ba9; --other: var(--outline-v); }
++@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --speech: #b4c5ff; } }
++.back { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; font-weight: 600; font-size: 14px;
++  color: var(--primary); margin: 0 0 6px; padding: 6px 10px 6px 4px; border-radius: 999px; }
++.back:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
++.back svg { width: 20px; height: 20px; }
++.now { border-radius: 36px; padding: 22px; background: var(--highest); transition: background-color .5s var(--ease), border-radius .6s var(--spring); }
++.now.music { background: var(--primary-c); color: var(--on-primary-c); border-radius: 48px 28px 48px 28px; }
++.now.speech { background: color-mix(in srgb, var(--speech) 22%, var(--surface)); border-radius: 28px 48px 28px 48px; }
++.now small { font-size: 13px; font-weight: 600; opacity: .8; }
++.now .what { font-size: clamp(40px, 11vw, 60px); font-weight: 750; letter-spacing: -.03em; line-height: 1.05; margin: 6px 0 4px; }
++.now p { margin: 0; font-size: 14px; opacity: .85; }
++.strip { display: flex; height: 36px; border-radius: 12px; overflow: hidden; background: var(--highest); }
++.strip.thin { height: 14px; border-radius: 7px; }
++.strip i { flex: 1 1 0; min-width: 0; }
++.striplbl { font-size: 12px; font-weight: 600; color: var(--on-surface-v); margin: 14px 0 6px 2px; }
++.ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--on-surface-v); margin-top: 6px; }
++.legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
++.legend .chip i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
++.sw-list { display: grid; gap: 4px; }
++.sw-row { display: flex; gap: 12px; align-items: center; padding: 8px 4px; }
++.sw-row .when { width: 132px; flex-shrink: 0; font-size: 13px; color: var(--on-surface-v); font-variant-numeric: tabular-nums; }
++.sw-row b { font-weight: 600; }
++.sw-row span.why { font-size: 13px; color: var(--on-surface-v); }
++.clip { background: var(--highest); border-radius: 24px; padding: 14px 16px; }
++.clip + .clip { margin-top: 10px; }
++.clip .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
++.clip .meta { font-size: 12.5px; color: var(--on-surface-v); margin-top: 6px; overflow-wrap: anywhere; }
++.clip audio { width: 100%; height: 40px; margin: 10px 0; }
++.verdict button[data-v="right"][aria-pressed="true"] { background: var(--ok); color: var(--lowest); }
++.verdict button[data-v="wrong"][aria-pressed="true"] { background: var(--err); color: var(--lowest); }
++.filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
++.filters button { border: 1px solid var(--outline-v); background: transparent; height: 32px; padding: 0 12px; border-radius: 8px;
++  font-weight: 600; font-size: 13px; cursor: pointer; color: var(--on-surface-v); transition: all .2s var(--ease); }
++.filters button[aria-pressed="true"] { background: var(--secondary-c); color: var(--on-secondary-c); border-color: transparent; }
++.btn.textdanger { background: transparent; color: var(--err); padding: 0 12px; }
++.stats .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
++@media (min-width: 600px) { .stats .stat:last-child:nth-child(odd) { grid-column: auto; } }
++.clip .seg button { background: var(--low); }
++.chip.music { background: var(--primary-c); color: var(--on-primary-c); }
++.chip.speech { background: color-mix(in srgb, var(--speech) 24%, var(--surface)); color: var(--on-surface); }
++.tl-head { display: grid; gap: 12px; }
++@media (min-width: 600px) { .tl-head { grid-template-columns: auto minmax(0, 1fr); align-items: center; } }
++@media (min-width: 1200px) { .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; } }
++</style>
++</head>
++<body>
++<svg width="0" height="0" style="position:absolute" aria-hidden="true">
++  <symbol id="i-now" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-1.5 13.5v-9l6 4.5-6 4.5Z"/></symbol>
++  <symbol id="i-spk" viewBox="0 0 24 24"><path fill="currentColor" d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm5 2.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm0 5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Zm0 2.2a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6Z"/></symbol>
++  <symbol id="i-tv" viewBox="0 0 24 24"><path fill="currentColor" d="M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6v2h3v1.5H7V20h3v-2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v9h16V7H4Z"/></symbol>
++  <symbol id="i-set" viewBox="0 0 24 24"><path fill="currentColor" d="M3 6h10.2a3 3 0 0 1 5.6 0H21v2h-2.2a3 3 0 0 1-5.6 0H3V6Zm13 2a1 1 0 1 0 0-2 1 1 0 0 0 0 2ZM3 16h2.2a3 3 0 0 1 5.6 0H21v2H10.8a3 3 0 0 1-5.6 0H3v-2Zm5 2a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z"/></symbol>
++  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.5v13l11-6.5-11-6.5Z"/></symbol>
++  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor"/></symbol>
++  <symbol id="i-wave" viewBox="0 0 24 24"><path fill="currentColor" d="M3 10h2v4H3v-4Zm4-3h2v10H7V7Zm4-4h2v18h-2V3Zm4 5h2v8h-2V8Zm4 2h2v4h-2v-4Z"/></symbol>
++  <symbol id="i-refresh" viewBox="0 0 24 24"><path fill="currentColor" d="M17.6 6.4A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4l-2.4 2.4Z"/></symbol>
++  <symbol id="i-warn" viewBox="0 0 24 24"><path fill="currentColor" d="M1 21 12 2l11 19H1Zm12-3v-2h-2v2h2Zm0-4V9h-2v5h2Z"/></symbol>
++</svg>
++<svg width="0" height="0" style="position:absolute" aria-hidden="true">
++  <symbol id="i-back" viewBox="0 0 24 24"><path fill="currentColor" d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2Z"/></symbol>
++</svg>
++
++<div class="app">
++  <nav class="nav" aria-label="Sections">
++    <a href="/#now" data-v="now"><span class="pill"><svg><use href="#i-now"/></svg></span>Now</a>
++    <a href="/#speakers" data-v="speakers"><span class="pill"><svg><use href="#i-spk"/></svg></span>Speakers</a>
++    <a href="/#sound" data-v="sound" aria-current="page"><span class="pill"><svg><use href="#i-tv"/></svg></span>TV sound</a>
++    <a href="/#settings" data-v="settings"><span class="pill"><svg><use href="#i-set"/></svg></span>Settings</a>
++  </nav>
++
++  <header class="top">
++    <div class="brand"><svg width="22" height="22"><use href="#i-wave"/></svg></div>
++    <h1>Sendspin Streamer</h1>
++  </header>
++
++  <main>
++    <a class="back" href="/#sound"><svg><use href="#i-back"/></svg>TV sound</a>
++    <h2 class="big">Content detector</h2>
++    <p class="sub">What it hears on the TV. Its decision picks the preset only while switching by what is playing is on.</p>
++
++    <div class="cols">
++    <div>
++      <div class="now" id="now">
++        <small>Hearing now</small>
++        <div class="what" id="nowWhat">—</div>
++        <p id="nowSub"></p>
++      </div>
++
++      <div class="card" style="margin-top:16px">
++        <div class="stats" id="stats"></div>
++      </div>
++
++      <div class="card">
++        <div class="tl-head"><h2 style="margin:0">Timeline</h2>
++          <div class="seg small" id="range">
++            <button type="button" data-r="3600">1 h</button><button type="button" data-r="21600">6 h</button>
++            <button type="button" data-r="86400" aria-pressed="true">24 h</button><button type="button" data-r="604800">7 days</button></div></div>
++        <div class="striplbl">Decision</div>
++        <div class="strip" id="strip" role="img" aria-label="The decision over time"></div>
++        <div class="striplbl">What each window sounded like</div>
++        <div class="strip thin" id="lstrip" role="img" aria-label="Window labels over time"></div>
++        <div class="ends"><span id="from"></span><span>now</span></div>
++        <div class="legend">
++          <span class="chip"><i style="background:var(--music)"></i>Music</span>
++          <span class="chip"><i style="background:var(--speech)"></i>Speech, or not music</span>
++          <span class="chip"><i style="background:var(--other)"></i>Other</span>
++        </div>
++      </div>
++
++      <div class="card">
++        <h2>Preset switches</h2>
++        <div class="sw-list" id="switches"></div>
++      </div>
++    </div>
++
++    <div>
++      <div class="card tonal">
++        <label class="sw"><span class="t"><b>Save clips</b><small id="storage">—</small></span>
++          <input type="checkbox" id="saving"><span class="track"></span></label>
++        <div class="filters" id="filter" role="group" aria-label="Which clips">
++          <button type="button" data-f="all" aria-pressed="true">All</button>
++          <button type="button" data-f="decision changed">Decision changes</button>
++          <button type="button" data-f="unmarked">Not marked yet</button>
++          <button type="button" data-f="wrong">Marked wrong</button>
++        </div>
++        <div id="clips"></div>
++        <div style="margin-top:12px"><button class="btn textdanger" id="clear">Delete all clips</button></div>
++      </div>
++    </div>
++    </div>
++  </main>
++</div>
++<div class="toast" id="toast" role="status"></div>
++
++<script>
++const $ = (id) => document.getElementById(id);
++let D = null, rows = [], logFrom = 0, range = 86400, filter = 'all', allSwitches = false;
++const when = (t) => new Date(t * 1000).toLocaleString([], {weekday: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit'});
++const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
++const cap = (t) => { t = String(t || ''); return t.charAt(0).toUpperCase() + t.slice(1); };
++const press = (el, attr, v) => el.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(v))));
++function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 3500); }
++const stat = (k, v, unit) => `<div class="stat"><small>${esc(k)}</small><b>${esc(v)}${unit ? `<em>${esc(unit)}</em>` : ''}</b></div>`;
++const playing = () => [...document.querySelectorAll('#clips audio')].some((a) => !a.paused);
++
++function render() {
++  if (!D) return;
++  const r = D.records, last = r[r.length - 1], now = Date.now() / 1000, from = now - range;
++  const inr = r.filter((x) => x.t >= from), m = inr.filter((x) => x.decision === 'music').length;
++  const marks = Object.values(D.marks), right = marks.filter((v) => v === 'right').length, wrong = marks.filter((v) => v === 'wrong').length;
++
++  const dec = last ? last.decision : null;
++  const box = $('now');
++  box.className = 'now' + (dec === 'music' ? ' music' : dec ? ' speech' : '');
++  $('nowWhat').textContent = dec ? cap(dec) : 'Nothing yet';
++  $('nowSub').textContent = last ? `Window labelled ${last.label} · ${when(last.t)}` : 'It starts once the TV has sound.';
++
++  const cpu = last && last.up_s ? (100 * last.cpu_s / last.up_s).toFixed(2) : '-';
++  $('stats').innerHTML = stat('Music in this range', inr.length ? Math.round(100 * m / inr.length) : '-', inr.length ? '%' : '')
++    + stat('Your marks', right + wrong ? `${right} ✓ ${wrong} ✗` : 'None')
++    + stat('Detector CPU', cpu, cpu === '-' ? '' : '% of a core');
++  $('storage').textContent = `${(D.bytes / 1048576).toFixed(0)} of ${(D.capBytes / 1048576).toFixed(0)} MB used`;
++  $('saving').checked = D.saving;
++
++  const n = Math.min(240, Math.max(60, Math.floor($('strip').clientWidth / 3)));
++  const paint = (el, key, cols) => {
++    const b = Array.from({length: n}, () => ({}));
++    for (const x of inr) { const i = Math.min(n - 1, Math.floor((x.t - from) / range * n)); b[i][key(x)] = (b[i][key(x)] || 0) + 1; }
++    el.innerHTML = b.map((c) => { const k = Object.keys(c).sort((p, q) => c[q] - c[p])[0]; return `<i style="background:${k ? cols[k] : 'transparent'}"></i>`; }).join('');
++  };
++  paint($('strip'), (x) => x.decision, {music: 'var(--music)', 'not music': 'var(--speech)'});
++  paint($('lstrip'), (x) => x.label, {music: 'var(--music)', speech: 'var(--speech)', other: 'var(--other)'});
++  $('from').textContent = when(from);
++
++  const sw = (D.switches || []).slice().reverse().slice(0, 20), shown = allSwitches ? sw : sw.slice(0, 6);
++  $('switches').innerHTML = (shown.map((x) => `<div class="sw-row"><span class="when">${when(x.t)}</span><span><b>${esc(cap(x.to))}</b> <span class="why">· ${esc(x.why)}</span></span></div>`).join('')
++    || '<p class="hint" style="margin:0">None yet.</p>')
++    + (sw.length > 6 ? `<div><button class="btn text" id="moreSw">${allSwitches ? 'Show fewer' : `Show ${sw.length - 6} more`}</button></div>` : '');
++
++  let cl = r.filter((x) => x.sample).reverse();
++  if (filter === 'decision changed') cl = cl.filter((x) => x.why === filter);
++  if (filter === 'unmarked') cl = cl.filter((x) => !D.marks[x.sample]);
++  if (filter === 'wrong') cl = cl.filter((x) => D.marks[x.sample] === 'wrong');
++  $('clips').innerHTML = cl.slice(0, 100).map((x) => {
++    const v = D.marks[x.sample], q = encodeURIComponent(x.sample);
++    const tone = x.decision === 'music' ? 'music' : 'speech';
++    return `<div class="clip" data-s="${esc(x.sample)}">
++      <div class="head"><span class="chip ${tone}">${esc(cap(x.decision))}</span><span class="muted" style="font-size:13px">${when(x.t)}${x.why ? ' · ' + esc(x.why) : ''}</span></div>
++      <div class="meta">Label ${esc(x.label)} · ${esc(x.model || 'yamnet')} · music ${x.music.toFixed(2)}, speech ${x.speech.toFixed(2)}${x.yam_music == null ? '' : ` (YAMNet ${x.yam_music.toFixed(2)}, ${x.yam_speech.toFixed(2)})`} · ${x.rms_db} dB${(x.top || []).length ? ' · ' + esc(x.top.join(', ')) : ''}</div>
++      <audio controls preload="none" src="/content/sample/${q}"></audio>
++      <div class="seg small verdict"><button type="button" data-v="right" aria-pressed="${v === 'right'}">Decision right</button><button type="button" data-v="wrong" aria-pressed="${v === 'wrong'}">Decision wrong</button></div>
++    </div>`;
++  }).join('') || '<p class="hint" style="margin:0 0 4px">No clips here yet. They appear once the TV has sound.</p>';
++}
++
++async function load() {
++  if (playing()) return;
++  try {
++    const lr = await fetch('/content/log?from=' + logFrom);
++    const text = await lr.text();
++    if (lr.headers.get('X-Log-Reset') === '1') rows = [];
++    logFrom = +lr.headers.get('X-Log-Next') || 0;
++    for (const l of text.split('\n')) { if (!l) continue; try { rows.push(JSON.parse(l)); } catch (e) {} }
++    D = await (await fetch('/content/data')).json();
++    const have = new Set(D.clips);
++    D.records = rows.map((r) => r.sample && !have.has(r.sample) ? {...r, sample: undefined} : r);
++    render();
++  } catch (e) { toast('The streamer did not answer'); }
++}
++const post = (p, b) => fetch(p, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b || {})});
++
++$('clips').addEventListener('click', async (e) => {
++  const v = e.target.dataset.v; if (!v) return;
++  const s = e.target.closest('.clip').dataset.s, nv = D.marks[s] === v ? null : v;
++  await post('/content/mark', {sample: s, verdict: nv});
++  if (nv) D.marks[s] = nv; else delete D.marks[s];
++  render();
++});
++$('switches').addEventListener('click', (e) => { if (e.target.id === 'moreSw') { allSwitches = !allSwitches; render(); } });
++$('range').onclick = (e) => { const v = e.target.dataset.r; if (v) { range = +v; press($('range'), 'r', v); render(); } };
++$('filter').onclick = (e) => { const v = e.target.dataset.f; if (v) { filter = v; press($('filter'), 'f', v); render(); } };
++$('saving').onchange = async () => { await post('/content/saving', {on: $('saving').checked}); load(); };
++$('clear').onclick = async () => { if (confirm('Delete every saved clip? This cannot be undone.')) { await post('/content/clear'); load(); } };
++addEventListener('resize', () => { clearTimeout(render.t); render.t = setTimeout(render, 200); });
++load(); setInterval(load, 15000);
++</script>
++</body>
++</html>

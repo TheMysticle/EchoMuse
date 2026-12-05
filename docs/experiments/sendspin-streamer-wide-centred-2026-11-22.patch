@@ -1,0 +1,52 @@
+--- a/index.html
++++ b/index.html
+@@ -94,17 +94,12 @@
+   .wide-pair { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+   .view[data-v="speakers"].paired { display: block; animation: none; }
+   .view[data-v="speakers"] .back-title { display: none; }
+-  /* Speakers fill across before they go down, so more of them do not push the page into a scroll. */
+-  .wide-pair { grid-template-columns: minmax(420px, 560px) minmax(0, 1fr); }
+-  #players { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; align-items: start; }
++  /* Speakers fill across before they go down, one 380 px column per speaker while the screen holds
++     them (--spk-cols, set by layoutSpeakers()), and the page is only as wide as that, centred. */
++  .wide-pair { grid-template-columns: 560px minmax(0, 1fr); }
++  #players { display: grid; grid-template-columns: repeat(var(--spk-cols, 1), minmax(0, 380px)); gap: 12px; align-items: start; }
+   #players .spk + .spk { margin-top: 0; }
+-  .view[data-v="speakers"] .add, .view[data-v="speakers"] .hint { max-width: 640px; }
+-}
+-@media (min-width: 1600px) {
+-  /* 16:9 and ultrawide: use the width instead of a 1180 px column in the middle. */
+-  main, .top { max-width: 2600px; }
+-  main { padding-inline: 32px; }
+-  .top { padding-inline: 32px; }
++  main:has(.view[data-v="now"].on), .app:has(.view[data-v="now"].on) .top { max-width: var(--page-w, 1180px); }
+ }
+ 
+ /* ---------- surfaces ---------- */
+@@ -583,6 +578,18 @@
+ const leadDD = dropdown($('lead'), 'Buffer ahead', (v) => post('lead', {ms: +v}));
+ leadDD.setItems(LEADS.map(([value, label]) => ({value, label})));
+ 
++// Wide screens: one speaker column per speaker, as many as fit beside Now; the page width follows,
++// so it stays centred with no empty column. Layout only (CSS variables), nothing sent anywhere.
++function layoutSpeakers() {
++  const n = Math.max(1, rows.size), room = Math.min(innerWidth, 3840) - 88 - 48 - 560 - 24;
++  const cols = Math.max(1, Math.min(n, Math.floor((room + 12) / 392)));
++  if (layoutSpeakers.last === cols) return;
++  layoutSpeakers.last = cols;
++  document.documentElement.style.setProperty('--spk-cols', cols);
++  document.documentElement.style.setProperty('--page-w', (48 + 560 + 24 + cols * 380 + (cols - 1) * 12) + 'px');
++}
++addEventListener('resize', () => { layoutSpeakers.last = 0; layoutSpeakers(); });
++
+ const pct = (db) => Math.max(0, Math.min(1, (db + 60) / 60));
+ 
+ function render(s) {
+@@ -634,6 +641,7 @@
+   const seen = new Set();
+   for (const p of s.players) { seen.add(p.key); upsert(p); }
+   for (const [k, r] of rows) if (!seen.has(k)) { r.el.remove(); r.mini.remove(); rows.delete(k); }
++  layoutSpeakers();
+   const minis = [...rows.values()].filter((r) => r.p.selected && r.p.state === 'ready');
+   show($('miniEmpty'), !minis.length);
+   document.querySelector('.nav a[data-v="speakers"]').classList.toggle('alert', s.players.some((p) => p.selected && p.state !== 'ready'));

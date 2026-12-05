@@ -1,0 +1,20 @@
+--- a/index.html
++++ b/index.html
+@@ -94,6 +94,17 @@
+   .wide-pair { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+   .view[data-v="speakers"].paired { display: block; animation: none; }
+   .view[data-v="speakers"] .back-title { display: none; }
++  /* Speakers fill across before they go down, so more of them do not push the page into a scroll. */
++  .wide-pair { grid-template-columns: minmax(420px, 560px) minmax(0, 1fr); }
++  #players { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; align-items: start; }
++  #players .spk + .spk { margin-top: 0; }
++  .view[data-v="speakers"] .add, .view[data-v="speakers"] .hint { max-width: 640px; }
++}
++@media (min-width: 1600px) {
++  /* 16:9 and ultrawide: use the width instead of a 1180 px column in the middle. */
++  main, .top { max-width: 2600px; }
++  main { padding-inline: 32px; }
++  .top { padding-inline: 32px; }
+ }
+ 
+ /* ---------- surfaces ---------- */

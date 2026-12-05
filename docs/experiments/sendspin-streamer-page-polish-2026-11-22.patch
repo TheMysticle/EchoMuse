@@ -1,0 +1,109 @@
+--- a/index.html
++++ b/index.html
+@@ -171,9 +171,10 @@
+ .seg { display: flex; gap: 2px; background: transparent; }
+ .seg button { flex: 1; border: 0; cursor: pointer; min-height: 44px; padding: 0 12px; background: var(--highest); font-weight: 600; font-size: 14px;
+   border-radius: 8px; transition: border-radius .35s var(--spring), background-color .2s, color .2s; white-space: nowrap; }
+-.seg button:first-child { border-radius: 22px 8px 8px 22px; }
+-.seg button:last-child { border-radius: 8px 22px 22px 8px; }
+-.seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-radius: 22px; }
++.seg button:first-child { border-radius: 999px 8px 8px 999px; }
++.seg button:last-child { border-radius: 8px 999px 999px 8px; }
++.seg button:only-child { border-radius: 999px; }
++.seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
+ .seg button:disabled { opacity: .5; cursor: default; }
+ .seg.small button { min-height: 36px; font-size: 13px; }
+ 
+--- a/content.html
++++ b/content.html
+@@ -172,9 +172,10 @@
+ .seg { display: flex; gap: 2px; background: transparent; }
+ .seg button { flex: 1; border: 0; cursor: pointer; min-height: 44px; padding: 0 12px; background: var(--highest); font-weight: 600; font-size: 14px;
+   border-radius: 8px; transition: border-radius .35s var(--spring), background-color .2s, color .2s; white-space: nowrap; }
+-.seg button:first-child { border-radius: 22px 8px 8px 22px; }
+-.seg button:last-child { border-radius: 8px 22px 22px 8px; }
+-.seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-radius: 22px; }
++.seg button:first-child { border-radius: 999px 8px 8px 999px; }
++.seg button:last-child { border-radius: 8px 999px 999px 8px; }
++.seg button:only-child { border-radius: 999px; }
++.seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
+ .seg button:disabled { opacity: .5; cursor: default; }
+ .seg.small button { min-height: 36px; font-size: 13px; }
+ 
+@@ -275,7 +276,20 @@
+ .clip + .clip { margin-top: 10px; }
+ .clip .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+ .clip .meta { font-size: 12.5px; color: var(--on-surface-v); margin-top: 6px; overflow-wrap: anywhere; }
+-.clip audio { width: 100%; height: 40px; margin: 10px 0; }
++.clip audio { display: none; }
++.cplay { display: flex; align-items: center; gap: 10px; margin: 10px 0; padding: 4px 14px 4px 4px; border-radius: 999px; background: var(--low); }
++.cplay .pp { flex-shrink: 0; width: 40px; height: 40px; border: 0; border-radius: 50%; cursor: pointer; display: grid; place-items: center;
++  background: var(--primary); color: var(--on-primary); transition: border-radius .3s var(--spring), transform .25s var(--spring); }
++.cplay .pp:active { transform: scale(.92); }
++.cplay.on .pp { border-radius: 14px; }
++.cplay .pp svg { width: 20px; height: 20px; }
++.cplay input[type=range] { flex: 1; min-width: 0; height: 32px; }
++.cplay input[type=range]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; }
++.cplay input[type=range]::-moz-range-track { height: 8px; border-radius: 4px; }
++.cplay input[type=range]::-moz-range-progress { height: 8px; border-radius: 4px; }
++.cplay input[type=range]::-webkit-slider-thumb { height: 24px; margin-top: -8px; border-color: var(--low); }
++.cplay input[type=range]::-moz-range-thumb { height: 24px; border-color: var(--low); }
++.cplay .tm { font-size: 12.5px; color: var(--on-surface-v); font-variant-numeric: tabular-nums; min-width: 72px; text-align: right; }
+ .verdict button[data-v="right"][aria-pressed="true"] { background: var(--ok); color: var(--lowest); }
+ .verdict button[data-v="wrong"][aria-pressed="true"] { background: var(--err); color: var(--lowest); }
+ .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+@@ -290,7 +304,8 @@
+ .chip.speech { background: color-mix(in srgb, var(--speech) 24%, var(--surface)); color: var(--on-surface); }
+ .tl-head { display: grid; gap: 12px; }
+ @media (min-width: 600px) { .tl-head { grid-template-columns: auto minmax(0, 1fr); align-items: center; } }
+-@media (min-width: 1200px) { .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; } }
++.cols > div + div { margin-top: 16px; }
++@media (min-width: 1200px) { .cols > div + div { margin-top: 0; } .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; } }
+ </style>
+ </head>
+ <body>
+@@ -436,7 +451,9 @@
+     return `<div class="clip" data-s="${esc(x.sample)}">
+       <div class="head"><span class="chip ${tone}">${esc(cap(x.decision))}</span><span class="muted" style="font-size:13px">${when(x.t)}${x.why ? ' · ' + esc(x.why) : ''}</span></div>
+       <div class="meta">Label ${esc(x.label)} · ${esc(x.model || 'yamnet')} · music ${x.music.toFixed(2)}, speech ${x.speech.toFixed(2)}${x.yam_music == null ? '' : ` (YAMNet ${x.yam_music.toFixed(2)}, ${x.yam_speech.toFixed(2)})`} · ${x.rms_db} dB${(x.top || []).length ? ' · ' + esc(x.top.join(', ')) : ''}</div>
+-      <audio controls preload="none" src="/content/sample/${q}"></audio>
++      <div class="cplay"><button type="button" class="pp" aria-label="Play"><svg><use href="#i-play"/></svg></button>
++        <input type="range" min="0" max="1000" value="0" step="1" aria-label="Position" style="--p:0%"><span class="tm">0:00</span>
++        <audio preload="none" src="/content/sample/${q}"></audio></div>
+       <div class="seg small verdict"><button type="button" data-v="right" aria-pressed="${v === 'right'}">Decision right</button><button type="button" data-v="wrong" aria-pressed="${v === 'wrong'}">Decision wrong</button></div>
+     </div>`;
+   }).join('') || '<p class="hint" style="margin:0 0 4px">No clips here yet. They appear once the TV has sound.</p>';
+@@ -466,6 +483,33 @@
+   render();
+ });
+ $('switches').addEventListener('click', (e) => { if (e.target.id === 'moreSw') { allSwitches = !allSwitches; render(); } });
++// The clip player: one hidden <audio> per clip, our own controls; one plays at a time.
++const mmss = (t) => isFinite(t) ? `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}` : '0:00';
++function paintPlayer(box) {
++  const a = box.querySelector('audio'), r = box.querySelector('input'), d = a.duration;
++  if (document.activeElement !== r) r.value = isFinite(d) && d ? Math.round(a.currentTime / d * 1000) : 0;
++  r.style.setProperty('--p', (r.value / 10) + '%');
++  box.querySelector('.tm').textContent = mmss(a.currentTime) + ' / ' + mmss(d);
++  box.classList.toggle('on', !a.paused);
++  box.querySelector('.pp use').setAttribute('href', a.paused ? '#i-play' : '#i-stop');
++  box.querySelector('.pp').setAttribute('aria-label', a.paused ? 'Play' : 'Pause');
++}
++$('clips').addEventListener('click', (e) => {
++  const b = e.target.closest('.pp'); if (!b) return;
++  const box = b.closest('.cplay'), a = box.querySelector('audio');
++  if (!a.dataset.wired) {
++    a.dataset.wired = '1';
++    for (const ev of ['timeupdate', 'play', 'pause', 'ended', 'loadedmetadata']) a.addEventListener(ev, () => paintPlayer(box));
++    a.addEventListener('error', () => toast('That clip could not be played'));
++  }
++  if (a.paused) { document.querySelectorAll('#clips audio').forEach((o) => o !== a && o.pause()); a.play(); } else a.pause();
++});
++$('clips').addEventListener('input', (e) => {
++  const box = e.target.closest('.cplay'); if (!box) return;
++  const a = box.querySelector('audio'), r = e.target;
++  r.style.setProperty('--p', (r.value / 10) + '%');
++  if (isFinite(a.duration)) a.currentTime = r.value / 1000 * a.duration;
++});
+ $('range').onclick = (e) => { const v = e.target.dataset.r; if (v) { range = +v; press($('range'), 'r', v); render(); } };
+ $('filter').onclick = (e) => { const v = e.target.dataset.f; if (v) { filter = v; press($('filter'), 'f', v); render(); } };
+ $('saving').onchange = async () => { await post('/content/saving', {on: $('saving').checked}); load(); };

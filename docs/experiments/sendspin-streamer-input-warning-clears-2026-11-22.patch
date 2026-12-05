@@ -1,0 +1,30 @@
+--- a/streamer.py
++++ b/streamer.py
+@@ -1209,6 +1209,9 @@
+         self.quantum_task: asyncio.Task | None = None
+         self.quiet_apps: list[dict] = []  # apps turned down in the captured sink's mixer
+         self.chunks_sent = 0
++        # chunks_sent when the input last stopped: once more have gone out, the input is
++        # back and "stopped producing audio" is no longer true (2026-11-22: it stayed up).
++        self.source_error_chunks = 0
+         self.source_error = ""
+         self.sync_note = ""
+         self.restart_stream = False       # re-anchor the stream at the next chunk
+@@ -2018,6 +2021,7 @@
+                             log.info("lead drifted to %.0fms from %.0fms; re-anchoring", ms, target_ms)
+                             self.restart_stream = True
+                 self.source_error = "the input stopped producing audio"
++                self.source_error_chunks = self.chunks_sent
+             except asyncio.CancelledError:
+                 if stream is not None and not stream.is_stopped:
+                     stream.stop()
+@@ -2095,7 +2099,8 @@
+                    "reductionDb": round(self.tv.reduction_db, 1),
+                    "costMaxMs": round(max(self.tv_ms), 2) if self.tv_ms else None},
+             "sync": self.sync_note,
+-            "error": self.source_error,
++            "error": ("" if self.source_error == "the input stopped producing audio"
++                      and self.chunks_sent > self.source_error_chunks else self.source_error),
+             "players": players,
+         }
+ 

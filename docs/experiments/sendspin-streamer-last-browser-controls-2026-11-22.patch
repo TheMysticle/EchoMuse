@@ -1,0 +1,106 @@
+--- a/index.html
++++ b/index.html
+@@ -41,6 +41,11 @@
+ }
+ * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+ html, body { margin: 0; background: var(--surface); color: var(--on-surface); }
++/* scrollbars in the page's colours, not the browser's grey */
++html, .dd-menu { scrollbar-color: color-mix(in srgb, var(--on-surface) 28%, transparent) transparent; scrollbar-width: thin; }
++::-webkit-scrollbar { width: 10px; height: 10px; }
++::-webkit-scrollbar-track { background: transparent; }
++::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--on-surface) 28%, transparent); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+ body { font: 15px/1.45 "Inter", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif; min-height: 100dvh; }
+ button, input, select { font: inherit; color: inherit; }
+ a { color: var(--primary); }
+@@ -276,7 +281,12 @@
+ .stat b { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+ .stat b em { font-style: normal; font-size: 13px; font-weight: 600; color: var(--on-surface-v); margin-left: 2px; }
+ details.more { margin-top: 14px; }
+-details.more summary { cursor: pointer; font-weight: 600; color: var(--primary); list-style: none; }
++details.more summary { cursor: pointer; font-weight: 600; color: var(--primary); list-style: none; display: inline-flex; align-items: center; gap: 4px;
++  min-height: 40px; padding: 0 8px 0 12px; margin-left: -12px; border-radius: 999px; }
++details.more summary:hover { background: color-mix(in srgb, var(--primary) 10%, transparent); }
++details.more summary svg { width: 22px; height: 22px; transition: transform .3s var(--spring); }
++details.more[open] summary svg { transform: rotate(180deg); }
++.linkbtn { display: inline-flex; align-items: center; gap: 4px; margin-top: 12px; padding: 0 12px 0 18px; text-decoration: none; font-size: 14px; }
+ details.more summary::-webkit-details-marker { display: none; }
+ details.more p { font-size: 13.5px; color: var(--on-surface-v); }
+ .toast { position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom)); transform: translate(-50%, 30px); opacity: 0;
+@@ -299,6 +309,7 @@
+   <symbol id="i-refresh" viewBox="0 0 24 24"><path fill="currentColor" d="M17.6 6.4A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4l-2.4 2.4Z"/></symbol>
+   <symbol id="i-minus" viewBox="0 0 24 24"><path fill="currentColor" d="M5 11h14v2H5z"/></symbol>
+   <symbol id="i-plus" viewBox="0 0 24 24"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></symbol>
++  <symbol id="i-next" viewBox="0 0 24 24"><path fill="currentColor" d="M8.6 16.6 13.2 12 8.6 7.4 10 6l6 6-6 6-1.4-1.4Z"/></symbol>
+   <symbol id="i-down" viewBox="0 0 24 24"><path fill="currentColor" d="M7 10l5 5 5-5H7Z"/></symbol>
+   <symbol id="i-check" viewBox="0 0 24 24"><path fill="currentColor" d="M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6 11-11-1.4-1.4-9.6 9.6Z"/></symbol>
+   <symbol id="i-warn" viewBox="0 0 24 24"><path fill="currentColor" d="M1 21 12 2l11 19H1Zm12-3v-2h-2v2h2Zm0-4V9h-2v5h2Z"/></symbol>
+@@ -386,7 +397,7 @@
+           <input type="checkbox" id="aiOn"><span class="track"></span></label>
+         <div class="field" style="margin-top:8px"><span>How quickly</span>
+           <div class="seg small" id="aiSpeed"><button type="button" data-s="fast">Fast · about 15 s</button><button type="button" data-s="careful">Careful · about 30 s</button></div></div>
+-        <p class="hint"><a href="/content">What the detector heard</a></p>
++        <a class="btn tonal linkbtn" href="/content">What the detector heard<svg><use href="#i-next"/></svg></a>
+       </div>
+ 
+       <div class="card tonal">
+@@ -407,7 +418,7 @@
+           <label class="sw" style="margin-top:8px"><span class="t"><b>Room tuning</b><small>The correction measured at the seat for this pair</small></span>
+             <input type="checkbox" id="tvRoom"><span class="track"></span></label>
+         </div>
+-        <details class="more"><summary>What each one does</summary>
++        <details class="more"><summary>What each one does<svg><use href="#i-down"/></svg></summary>
+           <p><b>TV level</b> lifts the TV toward music and voice at the same Echo volume: films are mastered 10–20 dB quieter than music.
+           <b>Dialogue lift</b> raises 2 kHz in the centre only, where speech is mixed. <b>Voice clean-up</b> turns down the chest of voices around 250 Hz,
+           in the centre only; leave it at 0 for music, since kick and bass are in the centre too. <b>Bass trim</b> takes back some of the Echo's own bass boost.
+--- a/content.html
++++ b/content.html
+@@ -42,6 +42,11 @@
+ }
+ * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+ html, body { margin: 0; background: var(--surface); color: var(--on-surface); }
++/* scrollbars in the page's colours, not the browser's grey */
++html, .dd-menu { scrollbar-color: color-mix(in srgb, var(--on-surface) 28%, transparent) transparent; scrollbar-width: thin; }
++::-webkit-scrollbar { width: 10px; height: 10px; }
++::-webkit-scrollbar-track { background: transparent; }
++::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--on-surface) 28%, transparent); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+ body { font: 15px/1.45 "Inter", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif; min-height: 100dvh; }
+ button, input, select { font: inherit; color: inherit; }
+ a { color: var(--primary); }
+@@ -181,6 +186,14 @@
+ .seg button:disabled { opacity: .5; cursor: default; }
+ .seg.small button { min-height: 36px; font-size: 13px; }
+ /* The timeline range: a compact dropdown in the card's header row (the user, 2026-11-22). */
++.dlg { border: 0; padding: 24px; width: min(340px, calc(100vw - 48px)); border-radius: 28px; background: var(--container); color: var(--on-surface);
++  box-shadow: 0 12px 40px rgba(0, 0, 0, .3); }
++.dlg[open] { animation: pop .3s var(--spring); }
++.dlg::backdrop { background: rgba(0, 0, 0, .45); }
++.dlg h3 { margin: 0 0 12px; font-size: 22px; font-weight: 500; outline: none; }
++.dlg .btn:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
++.dlg p { margin: 0 0 24px; color: var(--on-surface-v); font-size: 14px; }
++.dlg-act { display: flex; justify-content: flex-end; gap: 8px; }
+ .dd { position: relative; }
+ .dd-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 10px 0 16px; border: 0; border-radius: 999px;
+   background: var(--highest); font-weight: 600; font-size: 14px; cursor: pointer; transition: background-color .2s; }
+@@ -415,6 +428,9 @@
+         </div>
+         <div id="clips"></div>
+         <div style="margin-top:12px"><button class="btn textdanger" id="clear">Delete all clips</button></div>
++        <dialog class="dlg" id="clearDlg" aria-labelledby="clearT"><h3 id="clearT" tabindex="-1" autofocus>Delete every saved clip?</h3>
++          <p>The clips and their right/wrong marks are removed from the NAS. This cannot be undone.</p>
++          <div class="dlg-act"><button class="btn text" value="no" id="clearNo">Cancel</button><button class="btn danger" id="clearYes">Delete</button></div></dialog>
+       </div>
+     </div>
+     </div>
+@@ -560,7 +576,11 @@
+ })();
+ $('filter').onclick = (e) => { const v = e.target.dataset.f; if (v) { filter = v; press($('filter'), 'f', v); render(); } };
+ $('saving').onchange = async () => { await post('/content/saving', {on: $('saving').checked}); load(); };
+-$('clear').onclick = async () => { if (confirm('Delete every saved clip? This cannot be undone.')) { await post('/content/clear'); load(); } };
++// Our own dialog: confirm() is the browser's box and takes no styling.
++$('clear').onclick = () => $('clearDlg').showModal();
++$('clearNo').onclick = () => $('clearDlg').close();
++$('clearDlg').onclick = (e) => { if (e.target === $('clearDlg')) $('clearDlg').close(); };   // a tap on the backdrop
++$('clearYes').onclick = async () => { $('clearDlg').close(); await post('/content/clear'); load(); };
+ addEventListener('resize', () => { clearTimeout(render.t); render.t = setTimeout(render, 200); });
+ load(); setInterval(load, 15000);
+ </script>

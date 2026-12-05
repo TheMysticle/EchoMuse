@@ -1,0 +1,990 @@
+--- a/index.html
++++ b/index.html
+@@ -2,399 +2,679 @@
+ <html lang="en">
+ <head>
+ <meta charset="utf-8">
+-<meta name="viewport" content="width=device-width, initial-scale=1">
++<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
++<meta name="theme-color" content="#fff8f6" media="(prefers-color-scheme: light)">
++<meta name="theme-color" content="#1a110f" media="(prefers-color-scheme: dark)">
+ <title>Sendspin Streamer</title>
++<!-- 2026-11-22 redesign: Material 3 (expressive) in the Claude bridge's colours, one file, nothing
++     loaded from outside. Same /ws snapshot and POST /api/<action> calls as the page before it: the
++     streamer itself is unchanged. The snapshot arrives 4 times a second, so render() only writes
++     what changed and never rebuilds a row. -->
+ <style>
+-  :root {
+-    --bg: #f4f5f7; --card: #ffffff; --ink: #14181f; --muted: #667085; --line: #e3e6ec;
+-    --accent: #2f6df6; --accent-ink: #ffffff; --good: #1a9e5c; --warn: #c27a00; --bad: #d03a3a;
+-    --meter: #e8ebf1; --radius: 14px;
+-  }
+-  @media (prefers-color-scheme: dark) {
+-    :root {
+-      --bg: #0f1218; --card: #171b23; --ink: #e8ebf1; --muted: #8b93a3; --line: #262c38;
+-      --accent: #5b8cff; --accent-ink: #0b1020; --good: #3ccf86; --warn: #e5a93a; --bad: #ff6b6b;
+-      --meter: #232936;
+-    }
++:root {
++  --primary:#9c4426; --on-primary:#fff; --primary-c:#ffdbcf; --on-primary-c:#3a0b00;
++  --secondary-c:#f8ddd3; --on-secondary-c:#2c160e;
++  --tertiary:#5f6131; --tertiary-c:#e5e6ab; --on-tertiary-c:#1c1d00;
++  --surface:#fff8f6; --lowest:#fff; --low:#fff1ec; --container:#fceae4; --high:#f6e4de; --highest:#f1dfd9;
++  --on-surface:#231917; --on-surface-v:#53433f; --outline:#85736e; --outline-v:#d8c2bc;
++  --inverse:#392e2b; --on-inverse:#ffede8;
++  --ok:#2c6a2e; --ok-c:#c9efc3; --on-ok-c:#002204;
++  --warn:#7d5700; --warn-c:#ffdea8; --on-warn-c:#271900;
++  --err:#ba1a1a; --err-c:#ffdad6; --on-err-c:#410002;
++  --spring: cubic-bezier(.34,1.45,.5,1);
++  --ease: cubic-bezier(.2,0,0,1);
++  color-scheme: light;
++}
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) {
++    --primary:#ffb59c; --on-primary:#5c1a04; --primary-c:#7b2f14; --on-primary-c:#ffdbcf;
++    --secondary-c:#5d4037; --on-secondary-c:#ffdbcf;
++    --tertiary:#c9ca91; --tertiary-c:#474920; --on-tertiary-c:#e5e6ab;
++    --surface:#1a110f; --lowest:#140c0a; --low:#231917; --container:#271d1b; --high:#322825; --highest:#3d3230;
++    --on-surface:#f1dfd9; --on-surface-v:#d8c2bc; --outline:#a08c87; --outline-v:#53433f;
++    --inverse:#f1dfd9; --on-inverse:#392e2b;
++    --ok:#8fd88a; --ok-c:#0f5216; --on-ok-c:#c9efc3;
++    --warn:#f5bd4f; --warn-c:#5e4100; --on-warn-c:#ffdea8;
++    --err:#ffb4ab; --err-c:#93000a; --on-err-c:#ffdad6;
++    color-scheme: dark;
+   }
+-  * { box-sizing: border-box; }
+-  body { margin: 0; background: var(--bg); color: var(--ink);
+-         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+-  .wrap { max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
+-  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+-  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+-  h2 { font-size: 13px; margin: 0 0 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+-  .pill { padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--meter); color: var(--muted); }
+-  .pill.live { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
+-  .grid { display: grid; gap: 16px; grid-template-columns: 1fr; }
+-  @media (min-width: 860px) { .grid { grid-template-columns: 340px 1fr; align-items: start; } }
+-  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+-  label.field { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+-  select, input[type=text], input[type=number] {
+-    width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px solid var(--line);
+-    background: var(--bg); color: var(--ink); font: inherit; }
+-  button { font: inherit; cursor: pointer; padding: 8px 14px; border-radius: 9px; border: 1px solid var(--line);
+-           background: var(--card); color: var(--ink); }
+-  button:hover { border-color: var(--accent); }
+-  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+-  button.danger { background: var(--bad); color: #fff; border-color: var(--bad); font-weight: 600; }
+-  button.small { padding: 5px 10px; font-size: 13px; }
+-  button:disabled { opacity: 0.5; cursor: default; }
+-  .row { display: flex; gap: 8px; align-items: center; }
+-  .stack > * + * { margin-top: 14px; }
+-  .meter { height: 12px; border-radius: 6px; background: var(--meter); overflow: hidden; position: relative; }
+-  .meter > i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--good); transition: width 0.12s linear; }
+-  .meter > b { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); opacity: 0.55; left: 0; transition: left 0.12s linear; }
+-  .meter.hot > i { background: var(--warn); }
+-  .meter.clip > i { background: var(--bad); }
+-  .readout { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 5px; font-variant-numeric: tabular-nums; }
+-  .latency { text-align: center; padding: 12px 0 4px; }
+-  .latency .n { font-size: 40px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+-  .latency .u { font-size: 15px; color: var(--muted); margin-left: 4px; }
+-  .latency .cap { font-size: 12px; color: var(--muted); margin-top: 2px; }
+-  .hint { font-size: 12.5px; color: var(--muted); }
+-  .presetbox { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin: 8px 0; }
+-  .tabs { display: flex; gap: 6px; margin: 8px 0 6px; }
+-  .tabs button { flex: 1; min-height: 34px; background: transparent; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font: inherit; }
+-  .tabs button.editing { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+-  .tabs button.playing::after { content: " ▶"; color: var(--good); }
+-  .err { color: var(--bad); font-size: 13px; }
+-  .player { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+-  .player + .player { margin-top: 10px; }
+-  .player.on { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); }
+-  .phead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+-  .pname { font-weight: 600; flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+-  .pname small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+-  .badge { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--meter); color: var(--muted); }
+-  .badge.ready { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
+-  .badge.needs-pairing, .badge.busy { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+-  .badge.connecting { color: var(--accent); }
+-  .switch { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; user-select: none; }
+-  .switch input { width: 17px; height: 17px; accent-color: var(--accent); }
+-  .pbody { margin-top: 12px; display: grid; gap: 10px; }
+-  .ctl { display: grid; grid-template-columns: 62px 1fr auto; gap: 10px; align-items: center; font-size: 13px; }
+-  .ctl span:first-child { color: var(--muted); }
+-  input[type=range] { width: 100%; accent-color: var(--accent); }
+-  .delay { width: 76px; padding: 5px 8px; text-align: right; }
+-  .pair { background: var(--bg); border-radius: 10px; padding: 10px; display: grid; gap: 8px; }
+-  .empty { color: var(--muted); padding: 22px 6px; text-align: center; }
+-  .add { margin-top: 14px; display: flex; gap: 8px; }
+-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); display: inline-block; margin-right: 6px; }
+-  .dot.g { background: var(--good); }
++}
++* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
++html, body { margin: 0; background: var(--surface); color: var(--on-surface); }
++body { font: 15px/1.45 "Inter", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif; min-height: 100dvh; }
++button, input, select { font: inherit; color: inherit; }
++a { color: var(--primary); }
++.muted { color: var(--on-surface-v); }
++.num { font-variant-numeric: tabular-nums; }
++
++/* ---------- shell: bottom bar (phone) · rail (tablet) · two panes (wide) ---------- */
++.app { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100dvh; }
++.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px;
++  padding: max(12px, env(safe-area-inset-top)) 16px 12px; background: var(--surface); }
++.top h1 { font-size: 22px; font-weight: 650; margin: 0; flex: 1; letter-spacing: -.01em; }
++.brand { width: 40px; height: 40px; border-radius: 14px; display: grid; place-items: center;
++  background: var(--primary-c); color: var(--on-primary-c); transition: border-radius .6s var(--spring); }
++.live .brand { border-radius: 50%; animation: breathe 2.4s var(--ease) infinite; }
++@keyframes breathe { 50% { border-radius: 38% 62% 55% 45% / 45% 40% 60% 55%; transform: rotate(8deg); } }
++main { padding: 0 16px calc(96px + env(safe-area-inset-bottom)); max-width: 1180px; width: 100%; margin: 0 auto; }
++.nav { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-around;
++  padding: 12px 8px max(16px, env(safe-area-inset-bottom)); background: var(--container); }
++.nav a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; text-decoration: none;
++  color: var(--on-surface-v); font-size: 12px; font-weight: 600; letter-spacing: .01em; }
++.nav a .pill { width: 56px; height: 32px; border-radius: 16px; display: grid; place-items: center;
++  transition: background-color .2s var(--ease), width .35s var(--spring); }
++.nav a[aria-current="page"] { color: var(--on-surface); }
++.nav a[aria-current="page"] .pill { background: var(--secondary-c); color: var(--on-secondary-c); width: 64px; }
++.nav svg { width: 24px; height: 24px; }
++.nav .dot { position: absolute; margin: -14px 0 0 22px; width: 8px; height: 8px; border-radius: 50%; background: var(--err); display: none; }
++.nav a.alert .dot { display: block; }
++.view { display: none; }
++.view.on { display: block; animation: enter .38s var(--spring); }
++@keyframes enter { from { opacity: 0; transform: translateY(14px) scale(.985); } }
++
++@media (min-width: 600px) {
++  .app { grid-template-columns: 88px minmax(0, 1fr); grid-template-rows: auto 1fr; align-content: start; }
++  .nav { position: sticky; top: 0; height: 100dvh; flex-direction: column; justify-content: flex-start; gap: 14px;
++    padding: 20px 0; background: var(--surface); grid-row: 1 / span 2; }
++  .nav a { flex: 0; }
++  .top { grid-column: 2; padding: 20px 24px 12px; max-width: 1180px; width: 100%; margin: 0 auto; }
++  main { grid-column: 2; padding-bottom: 40px; padding-inline: 24px; }
++}
++@media (min-width: 1200px) {
++  /* One-column pages keep a readable width; the title lines up with them. */
++  .view[data-v="sound"], .view[data-v="settings"] { max-width: 760px; margin-inline: auto; }
++  .app:has(.view[data-v="sound"].on) .top, .app:has(.view[data-v="settings"].on) .top { max-width: 808px; }
++  /* Wide: Now and Speakers side by side; the Speakers button is not needed. */
++  .nav a[data-v="speakers"] { display: none; }
++  .wide-pair { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 24px; align-items: start; }
++  .view[data-v="speakers"].paired { display: block; animation: none; }
++  .view[data-v="speakers"] .back-title { display: none; }
++}
++
++/* ---------- surfaces ---------- */
++.card { background: var(--low); border-radius: 28px; padding: 20px; }
++.card + .card, .stack > * + * { margin-top: 16px; }
++.card.tonal { background: var(--container); }
++h2 { font-size: 14px; font-weight: 650; letter-spacing: .02em; margin: 0 0 12px; color: var(--on-surface-v); }
++h2.big { font-size: 22px; letter-spacing: -.01em; color: var(--on-surface); margin-bottom: 4px; }
++.sub { font-size: 13px; color: var(--on-surface-v); margin: 0 0 14px; }
++.hint { font-size: 13px; color: var(--on-surface-v); margin: 8px 0 0; }
++.banner { display: flex; gap: 12px; align-items: flex-start; border-radius: 20px; padding: 14px 16px; font-size: 14px; margin-top: 16px; }
++.banner.err { background: var(--err-c); color: var(--on-err-c); }
++.banner.warn { background: var(--warn-c); color: var(--on-warn-c); }
++.banner[hidden] { display: none; }
++
++/* ---------- hero ---------- */
++.hero { position: relative; overflow: hidden; border-radius: 36px; padding: 22px 22px 20px;
++  background: var(--highest); transition: background-color .5s var(--ease), border-radius .6s var(--spring); }
++.live .hero { background: var(--primary-c); color: var(--on-primary-c); border-radius: 48px 28px 48px 28px; }
++.hero .state { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; font-size: 14px;
++  padding: 6px 14px 6px 10px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); }
++.hero .state i { width: 10px; height: 10px; border-radius: 50%; background: var(--outline); }
++.live .hero .state i { background: var(--ok); box-shadow: 0 0 0 0 var(--ok); animation: ping 1.8s infinite; }
++@keyframes ping { 70% { box-shadow: 0 0 0 9px transparent; } }
++.figure { display: flex; align-items: baseline; gap: 6px; margin: 18px 0 2px; }
++.figure b { font-size: clamp(64px, 18vw, 96px); line-height: .9; font-weight: 750; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
++.figure span { font-size: 20px; font-weight: 600; opacity: .8; }
++.figcap { font-size: 14px; opacity: .85; }
++.meter { margin-top: 20px; height: 40px; display: flex; gap: 3px; align-items: flex-end; }
++.meter i { flex: 1; border-radius: 4px; background: color-mix(in srgb, currentColor 14%, transparent); height: 20%;
++  transition: height .12s linear, background-color .12s linear; }
++.meter i.on { background: var(--ok); }
++.meter i.hot { background: var(--warn); }
++.meter i.clip { background: var(--err); }
++.meterlbl { display: flex; justify-content: space-between; font-size: 12px; opacity: .8; margin-top: 6px; }
++.go { margin-top: 20px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
++
++/* ---------- controls ---------- */
++.btn { border: 0; cursor: pointer; border-radius: 999px; min-height: 40px; padding: 0 20px; font-weight: 600;
++  display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--highest);
++  transition: border-radius .3s var(--spring), transform .25s var(--spring), background-color .2s; }
++.btn:active { border-radius: 12px; transform: scale(.97); }
++.btn:disabled { opacity: .45; cursor: default; }
++.btn.filled { background: var(--primary); color: var(--on-primary); }
++.btn.tonal { background: var(--secondary-c); color: var(--on-secondary-c); }
++.btn.danger { background: var(--err); color: var(--lowest); }
++.btn.text { background: transparent; color: var(--primary); padding: 0 12px; }
++.btn.xl { min-height: 64px; padding: 0 30px; font-size: 17px; border-radius: 22px; }
++.btn.xl:active { border-radius: 32px; }
++.btn svg { width: 22px; height: 22px; }
++.iconbtn { border: 0; background: transparent; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; display: grid; place-items: center; color: var(--on-surface-v); }
++.iconbtn:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
++.field { display: block; }
++.field > span { display: block; font-size: 12px; font-weight: 600; color: var(--on-surface-v); margin: 0 0 6px 4px; }
++.select, .input { width: 100%; min-height: 52px; border: 0; border-radius: 16px; padding: 0 16px; background: var(--highest);
++  outline: 2px solid transparent; transition: outline-color .15s; appearance: none; }
++.select { background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
++  background-position: calc(100% - 22px) 50%, calc(100% - 16px) 50%; background-size: 6px 6px; background-repeat: no-repeat; padding-right: 40px; }
++.select:focus, .input:focus { outline-color: var(--primary); }
++.select option, .select optgroup { background: var(--container); color: var(--on-surface); }
++.row { display: flex; gap: 10px; align-items: center; }
++.row > .grow { flex: 1; min-width: 0; }
++
++/* switch */
++.sw { display: flex; align-items: center; gap: 14px; cursor: pointer; padding: 8px 0; }
++.sw .t { flex: 1; min-width: 0; }
++.sw .t b { display: block; font-weight: 600; }
++.sw .t small { display: block; color: var(--on-surface-v); font-size: 13px; }
++.sw input { position: absolute; opacity: 0; pointer-events: none; }
++.sw .track { flex-shrink: 0; width: 52px; height: 32px; border-radius: 16px; background: var(--highest); border: 2px solid var(--outline);
++  position: relative; transition: background-color .2s, border-color .2s; }
++.sw .track::after { content: ""; position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 50%;
++  background: var(--outline); transition: all .35s var(--spring); }
++.sw input:checked + .track { background: var(--primary); border-color: var(--primary); }
++.sw input:checked + .track::after { left: 22px; top: 2px; width: 24px; height: 24px; background: var(--on-primary); }
++.sw input:focus-visible + .track { outline: 3px solid var(--primary); outline-offset: 2px; }
++.sw input:disabled ~ * { opacity: .45; }
++
++/* connected button group (segmented) */
++.seg { display: flex; gap: 2px; background: transparent; }
++.seg button { flex: 1; border: 0; cursor: pointer; min-height: 44px; padding: 0 12px; background: var(--highest); font-weight: 600; font-size: 14px;
++  border-radius: 8px; transition: border-radius .35s var(--spring), background-color .2s, color .2s; white-space: nowrap; }
++.seg button:first-child { border-radius: 22px 8px 8px 22px; }
++.seg button:last-child { border-radius: 8px 22px 22px 8px; }
++.seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-radius: 22px; }
++.seg button:disabled { opacity: .5; cursor: default; }
++.seg.small button { min-height: 36px; font-size: 13px; }
++
++/* slider */
++.slider { padding: 6px 0; }
++.slider .lbl { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
++.slider .lbl b { font-weight: 600; }
++.slider .lbl span { font-weight: 650; color: var(--primary); font-variant-numeric: tabular-nums; }
++input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; background: transparent; margin: 0; cursor: pointer; --p: 50%; }
++input[type=range]::-webkit-slider-runnable-track { height: 16px; border-radius: 8px;
++  background: linear-gradient(to right, var(--primary) 0 var(--p), var(--secondary-c) var(--p) 100%); }
++input[type=range]::-moz-range-track { height: 16px; border-radius: 8px; background: var(--secondary-c); }
++input[type=range]::-moz-range-progress { height: 16px; border-radius: 8px; background: var(--primary); }
++input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 6px; height: 40px; margin-top: -12px; border-radius: 3px;
++  background: var(--primary); border: 3px solid var(--low); box-sizing: content-box; transition: width .2s var(--spring); }
++input[type=range]:active::-webkit-slider-thumb { width: 3px; }
++input[type=range]::-moz-range-thumb { width: 4px; height: 40px; border-radius: 3px; background: var(--primary); border: 3px solid var(--low); }
++input[type=range]:disabled { opacity: .4; }
++
++/* chips */
++.chips { display: flex; flex-wrap: wrap; gap: 8px; }
++.chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 600;
++  background: var(--highest); color: var(--on-surface-v); }
++.chip.ok { background: var(--ok-c); color: var(--on-ok-c); }
++.chip.warn { background: var(--warn-c); color: var(--on-warn-c); }
++.chip.err { background: var(--err-c); color: var(--on-err-c); }
++.chip.pri { background: var(--tertiary-c); color: var(--on-tertiary-c); }
++
++/* ---------- speakers ---------- */
++.spk { background: var(--low); border-radius: 28px; padding: 16px; transition: background-color .3s, border-radius .4s var(--spring); }
++.spk + .spk { margin-top: 10px; }
++.spk.on { background: var(--container); border-radius: 32px 20px 32px 20px; }
++.spk-h { display: flex; align-items: center; gap: 12px; }
++.avatar { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; flex-shrink: 0;
++  background: var(--highest); color: var(--on-surface-v); transition: all .5s var(--spring); }
++.spk.on .avatar { background: var(--tertiary-c); color: var(--on-tertiary-c); border-radius: 50%; }
++.spk.ingroup .avatar { animation: breathe 3s var(--ease) infinite; }
++.avatar svg { width: 26px; height: 26px; }
++.spk-n { flex: 1; min-width: 0; }
++.spk-n b { display: block; font-size: 17px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.spk-n small { display: block; font-size: 12.5px; color: var(--on-surface-v); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.spk-b { display: grid; gap: 12px; margin-top: 14px; }
++.spk-b[hidden], .pair[hidden], [hidden] { display: none !important; }
++.spk .err { font-size: 13px; color: var(--err); margin-top: 10px; }
++.pair { display: grid; gap: 10px; background: var(--highest); border-radius: 20px; padding: 12px; }
++.spk-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
++.delayin { width: 96px; min-height: 40px; border-radius: 12px; text-align: right; }
++.mini { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
++.mini b { width: 110px; flex-shrink: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.mini input { flex: 1; }
++.mini span { width: 34px; text-align: right; font-weight: 650; color: var(--primary); }
++.add { display: flex; gap: 10px; margin-top: 16px; }
++.empty { text-align: center; padding: 28px 12px; color: var(--on-surface-v); }
++
++/* stats grid */
++.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
++@media (min-width: 600px) { .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
++.stat { background: var(--highest); border-radius: 20px; padding: 12px 14px; }
++.stat small { display: block; font-size: 12px; color: var(--on-surface-v); font-weight: 600; }
++.stat b { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
++.stat b em { font-style: normal; font-size: 13px; font-weight: 600; color: var(--on-surface-v); margin-left: 2px; }
++details.more { margin-top: 14px; }
++details.more summary { cursor: pointer; font-weight: 600; color: var(--primary); list-style: none; }
++details.more summary::-webkit-details-marker { display: none; }
++details.more p { font-size: 13.5px; color: var(--on-surface-v); }
++.toast { position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom)); transform: translate(-50%, 30px); opacity: 0;
++  background: var(--inverse); color: var(--on-inverse); border-radius: 12px; padding: 12px 18px; font-size: 14px; z-index: 20;
++  transition: all .35s var(--spring); pointer-events: none; max-width: calc(100% - 32px); }
++.toast.show { transform: translate(-50%, 0); opacity: 1; }
++@media (min-width: 600px) { .toast { bottom: 24px; } }
++@media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } }
+ </style>
+ </head>
+ <body>
+-<div class="wrap">
+-  <header>
++<svg width="0" height="0" style="position:absolute" aria-hidden="true">
++  <symbol id="i-now" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-1.5 13.5v-9l6 4.5-6 4.5Z"/></symbol>
++  <symbol id="i-spk" viewBox="0 0 24 24"><path fill="currentColor" d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm5 2.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm0 5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Zm0 2.2a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6Z"/></symbol>
++  <symbol id="i-tv" viewBox="0 0 24 24"><path fill="currentColor" d="M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6v2h3v1.5H7V20h3v-2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v9h16V7H4Z"/></symbol>
++  <symbol id="i-set" viewBox="0 0 24 24"><path fill="currentColor" d="M3 6h10.2a3 3 0 0 1 5.6 0H21v2h-2.2a3 3 0 0 1-5.6 0H3V6Zm13 2a1 1 0 1 0 0-2 1 1 0 0 0 0 2ZM3 16h2.2a3 3 0 0 1 5.6 0H21v2H10.8a3 3 0 0 1-5.6 0H3v-2Zm5 2a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z"/></symbol>
++  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.5v13l11-6.5-11-6.5Z"/></symbol>
++  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor"/></symbol>
++  <symbol id="i-wave" viewBox="0 0 24 24"><path fill="currentColor" d="M3 10h2v4H3v-4Zm4-3h2v10H7V7Zm4-4h2v18h-2V3Zm4 5h2v8h-2V8Zm4 2h2v4h-2v-4Z"/></symbol>
++  <symbol id="i-refresh" viewBox="0 0 24 24"><path fill="currentColor" d="M17.6 6.4A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4l-2.4 2.4Z"/></symbol>
++  <symbol id="i-warn" viewBox="0 0 24 24"><path fill="currentColor" d="M1 21 12 2l11 19H1Zm12-3v-2h-2v2h2Zm0-4V9h-2v5h2Z"/></symbol>
++</svg>
++
++<div class="app" id="app">
++  <nav class="nav" aria-label="Sections">
++    <a href="#now" data-v="now"><span class="pill"><svg><use href="#i-now"/></svg></span>Now</a>
++    <a href="#speakers" data-v="speakers"><span class="pill"><svg><use href="#i-spk"/></svg><span class="dot"></span></span>Speakers</a>
++    <a href="#sound" data-v="sound"><span class="pill"><svg><use href="#i-tv"/></svg></span>TV sound</a>
++    <a href="#settings" data-v="settings"><span class="pill"><svg><use href="#i-set"/></svg></span>Settings</a>
++  </nav>
++
++  <header class="top">
++    <div class="brand"><svg width="22" height="22"><use href="#i-wave"/></svg></div>
+     <h1>Sendspin Streamer</h1>
+-    <span id="status" class="pill">Idle</span>
+   </header>
+ 
+-  <div class="grid">
+-    <section class="card stack">
+-      <h2>Input</h2>
+-      <div>
+-        <label class="field" for="source">Capture from</label>
+-        <div class="row">
+-          <select id="source"></select>
+-          <button id="refresh" class="small" title="Rescan inputs">&#8635;</button>
++  <main id="main">
++    <div class="wide-pair" id="pair">
++    <!-- ======================= NOW ======================= -->
++    <section class="view" data-v="now" aria-label="Now">
++      <div class="hero">
++        <span class="state"><i></i><span id="stateTxt">Connecting…</span></span>
++        <div class="figure"><b id="lat">--</b><span>ms</span></div>
++        <div class="figcap" id="latCap">from the TV to the speakers</div>
++        <div class="meter" id="meter" aria-hidden="true"></div>
++        <div class="meterlbl num"><span id="rms">-- dB</span><span id="peak">peak -- dB</span></div>
++        <div class="go">
++          <button class="btn xl filled" id="toggle"><svg><use href="#i-play"/></svg><span>Start streaming</span></button>
++          <span class="muted" id="sinceTxt" style="font-size:13px"></span>
+         </div>
+       </div>
+-      <div>
+-        <label class="field" for="lead">Buffer ahead</label>
+-        <select id="lead">
+-          <option value="0">Player default (Echoes ask for 2000 ms)</option>
+-          <option value="1000">1000 ms</option>
+-          <option value="500">500 ms</option>
+-          <option value="300">300 ms</option>
+-          <option value="200">200 ms</option>
+-          <option value="150">150 ms</option>
+-          <option value="125">125 ms</option>
+-          <option value="110">110 ms</option>
+-          <option value="100">100 ms</option>
+-          <option value="90">90 ms</option>
+-          <option value="80">80 ms (tested on Echoes)</option>
+-          <option value="75">75 ms</option>
+-          <option value="70">70 ms (not validated)</option>
+-          <option value="65">65 ms (not validated)</option>
+-          <option value="60">60 ms (not validated)</option>
+-          <option value="50">50 ms</option>
+-          <option value="40">40 ms (heavily experimental)</option>
+-          <option value="30">30 ms (heavily experimental)</option>
+-        </select>
+-        <div class="hint" style="margin-top:6px">Less buffer means less delay and a bigger chance of dropouts on a weak Wi-Fi link.</div>
+-      </div>
+-      <div>
+-        <div><label class="switch"><input type="checkbox" id="tvOn"> <b>TV mode</b></label> <a href="/content" class="hint">Content detector</a> <span class="hint" id="tvStat"></span></div>
+-        <div class="presetbox">
+-          <label class="switch"><input type="checkbox" id="aiOn"> <b>AI switching</b></label> <span class="hint" id="aiStat"></span>
+-          <div style="margin-top:6px"><label>Switching speed <select id="aiSpeed"><option value="fast">Fast (about 15 s)</option><option value="careful">Careful (about 30 s)</option></select></label></div>
+-          <div class="tabs" role="group" aria-label="Preset to edit"><button type="button" id="pGeneral">General</button><button type="button" id="pMusic">Music</button></div>
+-          <div class="hint" id="pNote"></div>
++      <div class="banner err" id="srcErr" hidden><svg width="20" height="20"><use href="#i-warn"/></svg><span></span></div>
++      <div class="banner warn" id="quiet" hidden><svg width="20" height="20"><use href="#i-warn"/></svg><span></span></div>
++
++      <div class="card" style="margin-top:16px">
++        <label class="field"><span>Input</span>
++          <div class="row"><select class="select grow" id="source"></select>
++            <button class="iconbtn" id="refresh" title="Look for inputs again" aria-label="Look for inputs again"><svg width="22" height="22"><use href="#i-refresh"/></svg></button></div>
++        </label>
++      </div>
++
++      <div class="card tonal">
++        <div class="row" style="margin-bottom:6px"><h2 class="grow" style="margin:0">Volume</h2><span class="chip" id="syncChip"></span></div>
++        <div id="minis"></div>
++        <p class="hint" id="miniEmpty">No speaker is streaming yet.</p>
++      </div>
++
++      <div class="card">
++        <label class="sw"><span class="t"><b>TV sound</b><small id="tvQuick">—</small></span>
++          <input type="checkbox" id="tvOnQ"><span class="track"></span></label>
++        <div class="seg" id="presetQ" style="margin-top:8px">
++          <button type="button" data-p="general">General</button><button type="button" data-p="music">Music</button>
+         </div>
+-        <label class="switch"><input type="checkbox" id="tvRoom"> Room tuning</label><br>
+-        <label>TV level <input type="range" id="tvLvl" min="0" max="24" step="1"> <span id="tvLvlV"></span></label><br>
+-        <label>Dialogue lift <input type="range" id="tvDlg" min="0" max="9" step="1"> <span id="tvDlgV"></span></label><br>
+-        <label>Voice clean-up <input type="range" id="tvCut" min="0" max="6" step="1"> <span id="tvCutV"></span></label><br>
+-        <label>Bass trim <input type="range" id="tvBass" min="-12" max="0" step="1"> <span id="tvBassV"></span></label><br>
+-        <label>Loudness <select id="tvDyn"><option value="off">off</option><option value="normal">level out (TV auto volume)</option><option value="night">night mode (strong)</option><option value="game">fast (gaming)</option></select></label>
+-        <div class="hint" style="margin-top:6px">Applied to the TV audio here, before it is sent; adds no delay. Room tuning is the correction measured at the seat on this pair; switch it to compare. TV level lifts the TV toward music and voice at the same Echo volume (films are mastered 10-20 dB quieter than music). Dialogue lift raises 2 kHz in the centre only, where speech is mixed. Voice clean-up turns down the chest of voices around 250 Hz, in the centre only; at 0 it does nothing, and for music leave it there, because kick and bass are in the centre too. Bass trim takes back some of the Echo's own bass boost. Loudness rides quiet and loud scenes toward one level and holds gunshots down; "fast" follows within a fraction of a second, so quiet sounds come back right after loud ones. Switching TV mode off and on is instant, to compare.</div>
+-      </div>
+-      <div>
+-        <label>Auto stream: let the players go after <input type="number" id="autostop" min="0" max="1440" step="1" style="width:4em"> min without sound</label>
+-        <div class="hint" style="margin-top:6px">When the TV has been silent that long, the players are released (as with Stop); the moment sound arrives they are taken back, and the first 1 to 2 seconds of it are not heard. 0 keeps streaming always. Adds no delay while streaming.</div>
+-      </div>
+-      <div>
+-        <label class="switch"><input type="checkbox" id="volsync"> Same volume on every player</label>
+-        <div class="hint" style="margin-top:6px">Changing the volume on one player (its buttons, Home Assistant or this page) sets the others in the stream to match.</div>
+-      </div>
+-      <div>
+-        <div class="meter" id="meter"><i></i><b></b></div>
+-        <div class="readout"><span id="rms">-- dB</span><span id="peak">peak -- dB</span></div>
+-      </div>
+-      <button id="toggle" class="primary">Start streaming</button>
+-      <div id="srcErr" class="err"></div>
+-      <div id="quiet" class="hint" style="color:var(--warn, #c77700)"></div>
+-      <div class="latency">
+-        <div><span class="n" id="lat">--</span><span class="u">ms</span></div>
+-        <div class="cap" id="latCap">Echo behind this PC's own output</div>
+-        <div class="cap" id="latParts"></div>
+-        <div class="cap" id="jit" style="margin-top:6px"></div>
+-      </div>
+-      <p class="hint">Pick an input, tick the players you want, and press Start.
+-        The big number is how far the Echoes play behind this PC's own speakers, which is what a video
+-        player on this PC is synced to. It is measured per chunk (when its audio reached the streamer
+-        and when the Echo is told to play it) plus the audio server's block size, and does not include
+-        any delay your TV adds to the picture.</p>
++        <p class="hint" id="presetQHint"></p>
++      </div>
+     </section>
+ 
+-    <section class="card">
+-      <h2>Players <span id="syncNote" class="hint" style="text-transform:none;letter-spacing:0"></span></h2>
++    <!-- ======================= SPEAKERS ======================= -->
++    <section class="view" data-v="speakers" aria-label="Speakers">
++      <h2 class="big back-title">Speakers</h2>
++      <p class="sub" id="syncNote">Speakers ticked to stream play together, in sync.</p>
+       <div id="players"></div>
+-      <div id="empty" class="empty">Looking for Sendspin players on this network&hellip;</div>
++      <div class="empty" id="empty">Looking for Sendspin speakers on this network…</div>
+       <form class="add" id="addForm">
+-        <input type="text" id="addr" placeholder="Add by address, e.g. 192.0.2.40" autocomplete="off">
+-        <button class="small">Add</button>
++        <input class="input" id="addr" placeholder="Add by address, e.g. 192.0.2.40" autocomplete="off" inputmode="url">
++        <button class="btn tonal">Add</button>
+       </form>
+-      <p class="hint" style="margin-top:12px">Connect a player, then tick <b>Stream here</b>. Ticked players are grouped
+-        and play in sync. An EchoMuse Echo asks for a pairing token the first time (dashboard &rarr; the Echo's Sendspin
+-        panel, starts with <code>SP:</code>), or use <b>Trust without token</b> if you enabled unpaired access.</p>
++      <p class="hint">An EchoMuse Echo asks for a pairing token the first time: the dashboard shows it in the Echo's Sendspin panel, starting with <code>SP:</code>. Or use <b>Trust without token</b> if you allowed unpaired access there.</p>
++    </section>
++    </div>
++
++    <!-- ======================= TV SOUND ======================= -->
++    <section class="view" data-v="sound" aria-label="TV sound">
++      <h2 class="big">TV sound</h2>
++      <p class="sub">Shaped here, before it is sent, so it adds no delay. Switch it off and on to compare.</p>
++      <div class="card">
++        <label class="sw"><span class="t"><b>TV sound processing</b><small id="tvStat">—</small></span>
++          <input type="checkbox" id="tvOn"><span class="track"></span></label>
++      </div>
++
++      <div class="card">
++        <label class="sw"><span class="t"><b>Switch presets by what is playing</b><small id="aiStat">—</small></span>
++          <input type="checkbox" id="aiOn"><span class="track"></span></label>
++        <div class="field" style="margin-top:8px"><span>How quickly</span>
++          <div class="seg small" id="aiSpeed"><button type="button" data-s="fast">Fast · about 15 s</button><button type="button" data-s="careful">Careful · about 30 s</button></div></div>
++        <p class="hint"><a href="/content">What the detector heard</a></p>
++      </div>
++
++      <div class="card tonal">
++        <div class="row" style="margin-bottom:12px"><h2 class="grow" style="margin:0">Preset</h2><span class="chip pri" id="playingChip"></span></div>
++        <div class="seg" id="presetEdit"><button type="button" data-p="general">General</button><button type="button" data-p="music">Music</button></div>
++        <p class="hint" id="pNote"></p>
++        <div style="margin-top:12px">
++          <div class="slider"><div class="lbl"><b>TV level</b><span id="tvLvlV"></span></div>
++            <input type="range" id="tvLvl" min="0" max="24" step="1" aria-label="TV level"></div>
++          <div class="slider"><div class="lbl"><b>Dialogue lift</b><span id="tvDlgV"></span></div>
++            <input type="range" id="tvDlg" min="0" max="9" step="1" aria-label="Dialogue lift"></div>
++          <div class="slider"><div class="lbl"><b>Voice clean-up</b><span id="tvCutV"></span></div>
++            <input type="range" id="tvCut" min="0" max="6" step="1" aria-label="Voice clean-up"></div>
++          <div class="slider"><div class="lbl"><b>Bass trim</b><span id="tvBassV"></span></div>
++            <input type="range" id="tvBass" min="-12" max="0" step="1" aria-label="Bass trim"></div>
++          <div class="field" style="margin-top:10px"><span>Loudness</span>
++            <div class="seg small" id="tvDyn"><button type="button" data-d="off">Off</button><button type="button" data-d="normal">Level out</button><button type="button" data-d="night">Night</button><button type="button" data-d="game">Gaming</button></div></div>
++          <label class="sw" style="margin-top:8px"><span class="t"><b>Room tuning</b><small>The correction measured at the seat for this pair</small></span>
++            <input type="checkbox" id="tvRoom"><span class="track"></span></label>
++        </div>
++        <details class="more"><summary>What each one does</summary>
++          <p><b>TV level</b> lifts the TV toward music and voice at the same Echo volume: films are mastered 10–20 dB quieter than music.
++          <b>Dialogue lift</b> raises 2 kHz in the centre only, where speech is mixed. <b>Voice clean-up</b> turns down the chest of voices around 250 Hz,
++          in the centre only; leave it at 0 for music, since kick and bass are in the centre too. <b>Bass trim</b> takes back some of the Echo's own bass boost.
++          <b>Loudness</b> rides quiet and loud scenes toward one level and holds gunshots down; <b>Gaming</b> follows within a fraction of a second,
++          so quiet sounds come back right after loud ones.</p></details>
++      </div>
++    </section>
++
++    <!-- ======================= SETTINGS ======================= -->
++    <section class="view" data-v="settings" aria-label="Settings">
++      <h2 class="big">Settings</h2>
++      <p class="sub">How far ahead the speakers are fed, and when streaming lets go.</p>
++      <div class="card">
++        <label class="field"><span>Buffer ahead</span>
++          <select class="select" id="lead">
++            <option value="0">Speaker's own choice (Echoes ask for 2000 ms)</option>
++            <option value="1000">1000 ms</option><option value="500">500 ms</option><option value="300">300 ms</option>
++            <option value="200">200 ms</option><option value="150">150 ms</option><option value="125">125 ms</option>
++            <option value="110">110 ms</option><option value="100">100 ms</option><option value="90">90 ms</option>
++            <option value="80">80 ms</option><option value="75">75 ms</option><option value="70">70 ms</option>
++            <option value="65">65 ms</option><option value="60">60 ms</option><option value="50">50 ms</option>
++            <option value="40">40 ms (experimental)</option><option value="30">30 ms (experimental)</option>
++          </select></label>
++        <p class="hint">Less buffer is less delay, and a bigger chance of dropouts on a weak Wi-Fi link.</p>
++      </div>
++      <div class="card">
++        <label class="field"><span>Let the speakers go after this long without sound</span>
++          <div class="row"><input class="input num" id="autostop" type="number" min="0" max="1440" step="1" style="max-width:140px"><span class="muted">minutes · 0 streams always</span></div></label>
++        <p class="hint">They are taken back the moment sound arrives; the first 1–2 seconds of it are not heard.</p>
++      </div>
++      <div class="card">
++        <label class="sw"><span class="t"><b>Same volume on every speaker</b><small>A volume change on one (its buttons, Home Assistant or here) sets the others in the stream to match.</small></span>
++          <input type="checkbox" id="volsync"><span class="track"></span></label>
++      </div>
++      <div class="card tonal">
++        <h2>Link, last 10 seconds</h2>
++        <div class="stats">
++          <div class="stat"><small>Worst gap</small><b id="stGap">--<em>ms</em></b></div>
++          <div class="stat"><small>Worst send</small><b id="stSend">--<em>ms</em></b></div>
++          <div class="stat"><small>Batches</small><b id="stChunk">--<em>ms</em></b></div>
++          <div class="stat"><small>Capture</small><b id="stCap">--<em>ms</em></b></div>
++          <div class="stat"><small>TV processing</small><b id="stTv">--<em>ms</em></b></div>
++          <div class="stat"><small>Priority (DSCP)</small><b id="stDscp">--</b></div>
++        </div>
++        <p class="hint">The delay on Now is measured per chunk: from when its sound reached the streamer to when the speakers are told to play it. It does not include any delay the TV adds to the picture.</p>
++      </div>
+     </section>
+-  </div>
++  </main>
+ </div>
++<div class="toast" id="toast" role="status"></div>
+ 
+ <script>
+ const $ = (id) => document.getElementById(id);
+ const rows = new Map();
+-let snap = null, lastSources = '', touched = 0;
+-
+-let editing = null;  // the preset the controls below are showing
++let snap = null, lastSources = '', touched = 0, editing = null;
++const BARS = 28;
++for (let i = 0; i < BARS; i++) $('meter').appendChild(document.createElement('i'));
++
++// ---------- small helpers: write only when the value changes (the snapshot comes 4×/s) ----------
++const text = (el, v) => { v = v == null ? '' : String(v); if (el.textContent !== v) el.textContent = v; };
++const show = (el, on) => { if (el.hidden === on) el.hidden = !on; };
++const busy = (el) => document.activeElement === el || Date.now() - touched < 1200;
++const fill = (r) => r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%');
++const press = (seg, attr, value) => seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset[attr] === value)));
++const fix = (v) => Math.round(v * 10) / 10;
++
++function toast(msg) {
++  const t = $('toast'); t.textContent = msg; t.classList.add('show');
++  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 3500);
++}
+ async function post(action, body = {}) {
+   try {
+     const r = await fetch('/api/' + action, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+     const j = await r.json();
+-    if (!r.ok) console.warn(action, j.error);
++    if (!r.ok) toast(j.error || 'That did not work');
+     return j;
+-  } catch (e) { console.warn(action, e); }
++  } catch (e) { toast('The streamer did not answer'); }
++}
++
++// ---------- navigation ----------
++const wide = matchMedia('(min-width: 1200px)');
++function route() {
++  let v = (location.hash || '#now').slice(1);
++  if (!['now', 'speakers', 'sound', 'settings'].includes(v)) v = 'now';
++  if (wide.matches && v === 'speakers') v = 'now';
++  document.querySelectorAll('.view').forEach((s) => s.classList.toggle('on', s.dataset.v === v));
++  const spk = document.querySelector('.view[data-v="speakers"]');
++  spk.classList.toggle('paired', wide.matches && v === 'now');
++  document.querySelectorAll('.nav a').forEach((a) => {
++    if (a.dataset.v === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
++  });
++  if (!wide.matches || v !== 'now') window.scrollTo({top: 0});
+ }
++addEventListener('hashchange', route);
++wide.addEventListener('change', route);
+ 
++// ---------- live snapshot ----------
+ function connect() {
+   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+   ws.onmessage = (e) => { snap = JSON.parse(e.data); render(snap); };
+-  ws.onclose = () => { $('status').textContent = 'Reconnecting...'; $('status').className = 'pill'; setTimeout(connect, 1000); };
++  ws.onclose = () => { text($('stateTxt'), 'Reconnecting…'); document.body.classList.remove('live'); setTimeout(connect, 1000); };
+ }
+ 
+ function renderSources(s) {
+   const sig = JSON.stringify([s.sources, s.source]);
+   if (sig === lastSources || document.activeElement === $('source')) return;
+   lastSources = sig;
+-  const sel = $('source');
+-  sel.innerHTML = '';
+-  const add = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.appendChild(o); };
+-  add('', 'Choose an input...');
+-  for (const x of s.sources) {
+-    if (!x.monitor) add(x.name, x.label + (x.port ? ' - ' + x.port : ''));
+-  }
++  const sel = $('source'); sel.innerHTML = '';
++  const add = (parent, value, label) => { const o = document.createElement('option'); o.value = value; o.textContent = label; parent.appendChild(o); };
++  add(sel, '', 'Choose an input…');
++  for (const x of s.sources) if (!x.monitor) add(sel, x.name, x.label + (x.port ? ' · ' + x.port : ''));
+   const mon = s.sources.filter((x) => x.monitor);
+-  if (mon.length) {
+-    const g = document.createElement('optgroup'); g.label = 'What a speaker is playing';
+-    for (const x of mon) { const o = document.createElement('option'); o.value = x.name; o.textContent = x.label; g.appendChild(o); }
+-    sel.appendChild(g);
+-  }
+-  add('test:clicks', 'Test clicks (1 kHz tick every second)');
+-  add('test:tone', 'Test tone (steady 440 Hz, to listen for glitches)');
+-  add('test:sides', 'Test left/right (low beep left, high beep right)');
++  if (mon.length) { const g = document.createElement('optgroup'); g.label = 'What a speaker is playing'; mon.forEach((x) => add(g, x.name, x.label)); sel.appendChild(g); }
++  const t = document.createElement('optgroup'); t.label = 'Tests';
++  add(t, 'test:clicks', 'Clicks (a tick every second)'); add(t, 'test:tone', 'Steady 440 Hz tone'); add(t, 'test:sides', 'Left/right beeps');
++  sel.appendChild(t);
+   sel.value = s.source || '';
+ }
+ 
+-function meterPct(db) { return Math.max(0, Math.min(100, (db + 60) / 60 * 100)); }
++const pct = (db) => Math.max(0, Math.min(1, (db + 60) / 60));
+ 
+ function render(s) {
+-  const pill = $('status');
+-  pill.textContent = s.running ? (s.idle ? 'Waiting for sound' : s.latencyMs == null ? 'Waiting for a player' : 'Streaming') : 'Idle';
+-  pill.className = 'pill' + (s.running && s.latencyMs != null ? ' live' : '');
+-  $('toggle').textContent = s.running ? 'Stop' : 'Start streaming';
+-  $('toggle').className = s.running ? 'danger' : 'primary';
++  const live = s.running && !s.idle && s.latencyMs != null;
++  document.body.classList.toggle('live', live);
++  text($('stateTxt'), !s.running ? 'Stopped' : s.idle ? 'Waiting for sound' : s.latencyMs == null ? 'Waiting for a speaker' : 'Streaming');
++  const tg = $('toggle');
++  tg.className = 'btn xl ' + (s.running ? 'danger' : 'filled');
++  tg.firstElementChild.firstElementChild.setAttribute('href', s.running ? '#i-stop' : '#i-play');
++  text(tg.lastElementChild, s.running ? 'Stop' : 'Start streaming');
++  text($('sinceTxt'), s.running && s.idle && s.silentS != null ? 'silent for ' + (s.silentS >= 120 ? Math.round(s.silentS / 60) + ' min' : s.silentS + ' s') : '');
+   renderSources(s);
+-  const m = $('meter');
+-  m.firstElementChild.style.width = meterPct(s.rmsDb) + '%';
+-  m.lastElementChild.style.left = 'calc(' + meterPct(s.peakDb) + '% - 2px)';
+-  m.className = 'meter' + (s.peakDb > -1 ? ' clip' : s.peakDb > -9 ? ' hot' : '');
+-  $('rms').textContent = s.running ? s.rmsDb.toFixed(0) + ' dB' : '-- dB';
+-  $('peak').textContent = s.running ? 'peak ' + s.peakDb.toFixed(0) + ' dB' : 'peak -- dB';
++
++  // meter: bars up to the RMS, the peak bar lit on its own
++  const bars = $('meter').children, on = Math.round(pct(s.running ? s.rmsDb : -120) * BARS), pk = Math.round(pct(s.running ? s.peakDb : -120) * BARS) - 1;
++  for (let i = 0; i < BARS; i++) {
++    const lit = i < on || i === pk;
++    const cls = !lit ? '' : i >= BARS - 2 ? 'clip' : i >= BARS - 5 ? 'hot' : 'on';
++    if (bars[i].className !== cls) bars[i].className = cls;
++    const h = (lit ? Math.round(30 + 70 * Math.sin((i + 1) / BARS * Math.PI / 2)) : 20) + '%';
++    if (bars[i].style.height !== h) bars[i].style.height = h;
++  }
++  text($('rms'), s.running ? s.rmsDb.toFixed(0) + ' dB' : '-- dB');
++  text($('peak'), s.running ? 'peak ' + s.peakDb.toFixed(0) + ' dB' : 'peak -- dB');
++
+   const behind = s.behindPcMs != null;
+-  $('lat').textContent = s.latencyMs == null ? '--' : (behind ? s.behindPcMs : s.latencyMs);
+-  $('latCap').textContent = behind || s.latencyMs == null ? "Echo behind this PC's own output" : 'from capture to Echo';
+-  $('latParts').textContent = s.latencyMs == null ? '' : behind
+-    ? s.latencyMs + ' ms from capture; this PC plays its own output ' + s.pcOutputMs + ' ms after capture (audio block ' + s.quantum + ' samples)'
+-    : (s.source || '').startsWith('test:') ? 'test source: no audio-server delay to compare with' : "this PC's audio-server block size is unknown (not PipeWire, or pw-top missing)";
+-  $('jit').textContent = s.running ? 'this PC, last 10 s: worst gap between chunks ' + s.gapMaxMs + ' ms (' + s.chunkMs + ' ms expected), worst send ' + s.commitMaxMs + ' ms; ' + s.chunkMs + ' ms batches, ' + s.captureRequestMs + ' ms capture request, DSCP ' + (s.dscp ? 'CS6' : 'off') : '';
+-  if (document.activeElement !== $('lead')) $('lead').value = String(s.leadMs);
++  text($('lat'), s.latencyMs == null ? (s.running ? s.leadMs : '--') : behind ? s.behindPcMs : s.latencyMs);
++  text($('latCap'), s.latencyMs == null ? (s.running ? 'buffer ahead; measured once sound flows' : 'from the TV to the speakers')
++    : behind ? 'behind this computer\'s own speakers' : 'from the TV to the speakers');
++
++  show($('srcErr'), !!s.error); text($('srcErr').lastElementChild, s.error ? capital(s.error) + '.' : '');
++  const q = (s.quietApps || []).map((a) => a.muted ? a.app + ' is muted in the mixer, so the speakers get nothing from it.'
++    : a.app + ' is at ' + a.percent + '% in the mixer, so the speakers get it ' + Math.abs(a.db) + ' dB quieter. Set it to 100%.').join(' ');
++  show($('quiet'), !!q); text($('quiet').lastElementChild, q);
++
++  // settings
++  if (!busy($('lead'))) $('lead').value = String(s.leadMs);
++  if (!busy($('autostop'))) $('autostop').value = String(s.autoStopMin);
+   $('volsync').checked = !!s.volumeSync;
+-  if (document.activeElement !== $('autostop')) $('autostop').value = String(s.autoStopMin);
+-  if (s.tv) {
+-    $('tvOn').checked = !!s.tv.on;
+-    if (!editing) editing = s.tv.active;
+-    const p = s.tv.presets[editing];
+-    const fix = v => Math.round(v * 10) / 10;
+-    $('aiOn').checked = !!s.tv.aiSwitch;
+-    $('aiOn').disabled = !s.tv.detectorAvailable;
+-    if (document.activeElement !== $('aiSpeed')) $('aiSpeed').value = s.tv.switchSpeed;
+-    $('aiStat').textContent = !s.tv.detectorAvailable ? 'unavailable: the detector\'s model files are missing'
+-      : 'hearing ' + (s.tv.detected || 'nothing yet');
+-    for (const [id, name] of [['pGeneral', 'general'], ['pMusic', 'music']]) {
+-      $(id).classList.toggle('editing', editing === name);
+-      $(id).classList.toggle('playing', s.tv.active === name);
+-      $(id).setAttribute('aria-pressed', String(editing === name));
+-    }
+-    $('pNote').textContent = (editing === s.tv.active ? 'Editing the preset playing now: changes are heard at once.'
+-      : 'Editing a preset that is not playing: changes are heard when it next plays.')
+-      + (s.tv.aiSwitch ? ' The detector chooses which one plays, fading over 3 s.' : ' Click a preset to play it.');
+-    $('tvRoom').checked = !!p.roomEq;
+-    if (document.activeElement !== $('tvLvl')) $('tvLvl').value = String(p.tvLevelDb);
+-    $('tvLvlV').textContent = '+' + fix(p.tvLevelDb) + ' dB';
+-    if (document.activeElement !== $('tvDlg')) $('tvDlg').value = String(p.dialogueDb);
+-    if (document.activeElement !== $('tvBass')) $('tvBass').value = String(p.bassDb);
+-    if (document.activeElement !== $('tvDyn')) $('tvDyn').value = p.dynamics;
+-    $('tvDlgV').textContent = '+' + fix(p.dialogueDb) + ' dB';
+-    if (document.activeElement !== $('tvCut')) $('tvCut').value = String(p.voiceCutDb);
+-    $('tvCutV').textContent = p.voiceCutDb ? '-' + fix(p.voiceCutDb) + ' dB' : 'off';
+-    $('tvBassV').textContent = fix(p.bassDb) + ' dB';
+-    $('tvStat').textContent = !s.tv.on ? 'off: the Echoes get the TV sound untouched' : s.tv.dynamics === 'off' ? '' :
+-      'leveller ' + (s.tv.levelDb >= 0 ? '+' : '') + s.tv.levelDb + ' dB, peaks cut ' + s.tv.reductionDb + ' dB' +
+-      (s.tv.costMaxMs == null ? '' : ', worst ' + s.tv.costMaxMs + ' ms to process a chunk');
+-  }
+-  $('srcErr').textContent = s.error || '';
+-  $('quiet').textContent = (s.quietApps || []).map(a => a.muted
+-    ? a.app + ' is muted in this PC\'s mixer, so the Echoes get nothing from it.'
+-    : a.app + ' is at ' + a.percent + '% (' + a.db + ' dB) in this PC\'s mixer, so the Echoes get it that much quieter. '
+-      + 'Set it to 100% (pavucontrol, Playback tab). The master volume does not reach the Echoes.').join(' ');
+-  $('syncNote').textContent = s.sync ? ' - ' + s.sync : '';
+-  $('empty').style.display = s.players.length ? 'none' : '';
++  text($('syncChip'), s.volumeSync ? 'Linked' : 'Each its own'); $('syncChip').className = 'chip' + (s.volumeSync ? ' pri' : '');
++  setStat('stGap', s.running ? s.gapMaxMs : null); setStat('stSend', s.running ? s.commitMaxMs : null);
++  setStat('stChunk', s.chunkMs); setStat('stCap', s.captureRequestMs); setStat('stTv', s.tv ? s.tv.costMaxMs : null);
++  text($('stDscp'), s.dscp ? 'CS6' : 'Off');
++
++  if (s.tv) renderTv(s.tv);
++  text($('syncNote'), s.sync ? capital(s.sync) + '. Speakers ticked to stream play together.' : 'Speakers ticked to stream play together, in sync.');
++  show($('empty'), !s.players.length);
+ 
+   const seen = new Set();
+   for (const p of s.players) { seen.add(p.key); upsert(p); }
+-  for (const [k, r] of rows) if (!seen.has(k)) { r.el.remove(); rows.delete(k); }
++  for (const [k, r] of rows) if (!seen.has(k)) { r.el.remove(); r.mini.remove(); rows.delete(k); }
++  const minis = [...rows.values()].filter((r) => r.p.selected && r.p.state === 'ready');
++  show($('miniEmpty'), !minis.length);
++  document.querySelector('.nav a[data-v="speakers"]').classList.toggle('alert', s.players.some((p) => p.selected && p.state !== 'ready'));
+ }
++function setStat(id, v) { const b = $(id); text(b.firstChild, v == null ? '--' : v); }
++function capital(t) { t = String(t || ''); return t.charAt(0).toUpperCase() + t.slice(1); }
+ 
+-const STATE_TEXT = {ready: 'Ready', connecting: 'Connecting', offline: 'Not connected',
+-                    'needs-pairing': 'Needs pairing', busy: 'Unavailable'};
++const DYN = {off: 'loudness off', normal: 'levelling out', night: 'night mode', game: 'gaming'};
++function renderTv(tv) {
++  $('tvOn').checked = $('tvOnQ').checked = !!tv.on;
++  if (!editing) editing = tv.active;
++  const p = tv.presets[editing] || tv.presets[tv.active];
++  text($('tvStat'), !tv.on ? 'Off: the speakers get the TV sound untouched'
++    : (tv.dynamics === 'off' ? 'On' : 'Levelling ' + (tv.levelDb >= 0 ? '+' : '') + tv.levelDb + ' dB, peaks held ' + tv.reductionDb + ' dB'));
++  text($('tvQuick'), !tv.on ? 'Off: untouched' : capital(tv.active) + ' preset' + (tv.aiSwitch ? ', chosen by what is playing (' + (tv.detected || 'listening') + ')' : '') + ' · ' + DYN[tv.dynamics]);
++  $('aiOn').checked = !!tv.aiSwitch; $('aiOn').disabled = !tv.detectorAvailable;
++  text($('aiStat'), !tv.detectorAvailable ? 'Unavailable: the detector\'s model files are missing' : 'Hearing ' + (tv.detected || 'nothing yet'));
++  press($('aiSpeed'), 's', tv.switchSpeed);
++  press($('presetQ'), 'p', tv.active);
++  $('presetQ').querySelectorAll('button').forEach((b) => { b.disabled = !!tv.aiSwitch || !tv.on; });
++  text($('presetQHint'), tv.aiSwitch ? 'Chosen by what is playing; turn that off under TV sound to pick one yourself.' : '');
++  press($('presetEdit'), 'p', editing);
++  text($('playingChip'), 'Playing: ' + capital(tv.active));
++  text($('pNote'), (editing === tv.active ? 'Changes are heard at once.' : 'Not playing now: changes are heard when it next plays.')
++    + (tv.aiSwitch ? ' What is playing picks the preset, fading over 3 s.' : ' Choosing a preset here plays it.'));
++  slider('tvLvl', p.tvLevelDb, '+' + fix(p.tvLevelDb) + ' dB');
++  slider('tvDlg', p.dialogueDb, '+' + fix(p.dialogueDb) + ' dB');
++  slider('tvCut', p.voiceCutDb, p.voiceCutDb ? '−' + fix(p.voiceCutDb) + ' dB' : 'Off');
++  slider('tvBass', p.bassDb, (p.bassDb < 0 ? '−' : '') + Math.abs(fix(p.bassDb)) + ' dB');
++  press($('tvDyn'), 'd', p.dynamics);
++  $('tvRoom').checked = !!p.roomEq;
++}
++function slider(id, v, label) {
++  const r = $(id);
++  if (!busy(r)) { r.value = String(v); fill(r); text($(id + 'V'), label); }
++}
++
++// ---------- speakers ----------
++const STATE = {ready: ['Ready', 'ok'], connecting: ['Connecting', ''], offline: ['Not connected', ''], 'needs-pairing': ['Needs pairing', 'warn'], busy: ['Unavailable', 'warn']};
+ 
+ function upsert(p) {
+   let r = rows.get(p.key);
+-  if (!r) { r = build(p); rows.set(p.key, r); $('players').appendChild(r.el); }
++  if (!r) { r = build(p); rows.set(p.key, r); $('players').appendChild(r.el); $('minis').appendChild(r.mini); }
+   r.p = p;
+-  r.name.firstChild.textContent = p.name;
+-  r.host.textContent = p.url + (p.paired ? ' - paired' : '');
+-  r.badge.textContent = STATE_TEXT[p.state] || p.state;
+-  r.badge.className = 'badge ' + p.state;
+-  r.dot.className = 'dot' + (p.inGroup ? ' g' : '');
+-  r.el.className = 'player' + (p.selected ? ' on' : '');
+-  r.sel.checked = p.selected;
+-  r.sel.disabled = !p.wanted;
+-  r.conn.textContent = p.wanted ? 'Disconnect' : 'Connect';
+-  r.remove.style.display = p.manual && !p.wanted ? '' : 'none';
+-  r.err.textContent = p.error || '';
+-  const live = p.state === 'ready';
+-  r.body.style.display = live || p.state === 'needs-pairing' ? '' : 'none';
+-  r.pair.style.display = p.state === 'needs-pairing' ? '' : 'none';
+-  r.ctls.style.display = live ? '' : 'none';
+-  const idle = Date.now() - touched > 1200;
+-  if (live && idle) {
+-    if (document.activeElement !== r.vol && p.volume != null) { r.vol.value = p.volume; r.volv.textContent = p.volume; }
++  text(r.name, p.name);
++  text(r.host, p.url + (p.paired ? ' · paired' : '') + (p.inGroup ? ' · in the stream' : ''));
++  const [st, tone] = STATE[p.state] || [p.state, ''];
++  text(r.badge, st); r.badge.className = 'chip ' + tone;
++  r.el.className = 'spk' + (p.selected ? ' on' : '') + (p.inGroup ? ' ingroup' : '');
++  r.sel.checked = p.selected; r.sel.disabled = !p.wanted;
++  text(r.conn, p.wanted ? 'Disconnect' : 'Connect');
++  show(r.remove, p.manual && !p.wanted);
++  text(r.err, p.error || ''); show(r.err, !!p.error);
++  const ready = p.state === 'ready';
++  show(r.body, ready || p.state === 'needs-pairing');
++  show(r.pair, p.state === 'needs-pairing');
++  show(r.ctls, ready);
++  show(r.mini, ready && p.selected);
++  text(r.miniName, p.name);
++  if (ready && Date.now() - touched > 1200) {
++    if (p.volume != null) for (const [v, n] of [[r.vol, r.volv], [r.miniVol, r.miniV]]) if (document.activeElement !== v) { v.value = p.volume; fill(v); text(n, p.volume); }
+     if (document.activeElement !== r.delay && p.delayMs != null) r.delay.value = p.delayMs;
+-    if (document.activeElement !== r.chan) r.chan.value = p.channel || 'stereo';
+-    r.mute.textContent = p.muted ? 'Unmute' : 'Mute';
++    press(r.chan, 'c', p.channel || 'stereo');
++    text(r.mute, p.muted ? 'Unmute' : 'Mute'); r.mute.className = 'btn ' + (p.muted ? 'filled' : 'tonal');
+   }
+ }
+ 
+ function build(p) {
+-  const el = document.createElement('div');
++  const el = document.createElement('article');
+   el.innerHTML = `
+-    <div class="phead">
+-      <div class="pname"><span></span><small></small></div>
+-      <span class="badge"></span>
+-      <label class="switch"><span class="dot"></span><input type="checkbox"> Stream here</label>
+-      <button class="small conn"></button>
+-      <button class="small rm" title="Forget this address">Remove</button>
++    <div class="spk-h">
++      <div class="avatar"><svg><use href="#i-spk"/></svg></div>
++      <div class="spk-n"><b></b><small></small></div>
++      <span class="chip"></span>
+     </div>
+-    <div class="pbody">
++    <label class="sw" style="margin-top:8px"><span class="t"><b>Stream here</b></span><input type="checkbox"><span class="track"></span></label>
++    <div class="spk-b">
+       <div class="pair">
+-        <input type="text" placeholder="Pairing token (SP:...)" autocomplete="off">
+-        <div class="row"><button class="small primary dopair">Pair</button>
+-          <button class="small dotrust">Trust without token</button></div>
+-      </div>
+-      <div class="ctls">
+-        <div class="ctl"><span>Volume</span><input type="range" min="0" max="100"><span class="volv" style="min-width:28px;text-align:right">0</span></div>
+-        <div class="ctl"><span>Channel</span><span class="hint">for a stereo pair; a change restarts the stream (½ s gap)</span><select class="chan">
+-          <option value="stereo">Stereo (both sides mixed)</option><option value="left">Left</option><option value="right">Right</option></select></div>
+-        <div class="ctl"><span>Delay</span><span class="hint">trim to line up with other speakers</span><span><input class="delay" type="number" min="0" max="2000" step="5"> ms</span></div>
+-        <div class="row"><button class="small mute">Mute</button></div>
++        <input class="input" placeholder="Pairing token (SP:…)" autocomplete="off">
++        <div class="row"><button class="btn filled dopair">Pair</button><button class="btn text dotrust">Trust without token</button></div>
++      </div>
++      <div class="ctls" style="display:grid;gap:12px">
++        <div class="slider"><div class="lbl"><b>Volume</b><span class="volv">0</span></div><input type="range" min="0" max="100" aria-label="Volume"></div>
++        <div class="field"><span>Channel · a change restarts the stream for half a second</span>
++          <div class="seg small chan"><button type="button" data-c="left">Left</button><button type="button" data-c="stereo">Stereo</button><button type="button" data-c="right">Right</button></div></div>
++        <div class="spk-tools">
++          <button class="btn tonal mute">Mute</button>
++          <span class="grow"></span>
++          <label class="row muted" style="font-size:13px">Delay <input class="input delayin num" type="number" min="0" max="2000" step="5"> ms</label>
++        </div>
+       </div>
+     </div>
+-    <div class="err"></div>`;
++    <div class="err" hidden></div>
++    <div class="spk-tools" style="margin-top:10px"><button class="btn text conn"></button><button class="btn text rm" title="Forget this address">Remove</button></div>`;
++  const mini = document.createElement('div');
++  mini.className = 'mini';
++  mini.innerHTML = '<b></b><input type="range" min="0" max="100" aria-label="Volume"><span class="num">0</span>';
+   const q = (s) => el.querySelector(s);
+-  const r = {el, p, name: q('.pname'), host: q('.pname small'), badge: q('.badge'), dot: q('.switch .dot'),
+-    sel: q('.switch input'), conn: q('.conn'), remove: q('.rm'), body: q('.pbody'), pair: q('.pair'),
+-    ctls: q('.ctls'), vol: q('input[type=range]'), volv: q('.volv'), delay: q('.delay'), chan: q('.chan'), mute: q('.mute'), err: q('.err')};
++  const r = {el, p, mini, name: q('.spk-n b'), host: q('.spk-n small'), badge: q('.spk-h .chip'),
++    sel: q('.sw input'), conn: q('.conn'), remove: q('.rm'), body: q('.spk-b'), pair: q('.pair'), ctls: q('.ctls'),
++    vol: q('.ctls input[type=range]'), volv: q('.volv'), delay: q('.delayin'), chan: q('.chan'), mute: q('.mute'), err: q('.err'),
++    miniName: mini.querySelector('b'), miniVol: mini.querySelector('input'), miniV: mini.querySelector('span')};
+   const key = () => r.p.key;
+   r.sel.onchange = () => post('select', {key: key(), on: r.sel.checked});
+   r.conn.onclick = () => post(r.p.wanted ? 'disconnect' : 'connect', {key: key()});
+   r.remove.onclick = () => post('remove', {key: key()});
+   q('.dopair').onclick = () => post('pair', {key: key(), token: q('.pair input').value});
+   q('.dotrust').onclick = () => post('trust', {key: key()});
+-  r.vol.oninput = () => { touched = Date.now(); r.volv.textContent = r.vol.value; post('volume', {key: key(), volume: +r.vol.value}); };
++  for (const [v, n] of [[r.vol, r.volv], [r.miniVol, r.miniV]]) v.oninput = () => {
++    touched = Date.now(); fill(v); text(n, v.value); post('volume', {key: key(), volume: +v.value});
++  };
+   r.delay.onchange = () => { touched = Date.now(); post('delay', {key: key(), ms: +r.delay.value || 0}); };
+   r.mute.onclick = () => post('mute', {key: key(), muted: !r.p.muted});
+-  r.chan.onchange = () => { touched = Date.now(); post('channel', {key: key(), channel: r.chan.value}); };
++  r.chan.onclick = (e) => { const c = e.target.dataset.c; if (!c) return; touched = Date.now(); press(r.chan, 'c', c); post('channel', {key: key(), channel: c}); };
+   return r;
+ }
+ 
++// ---------- controls ----------
+ $('source').onchange = () => post('source', {source: $('source').value});
++$('refresh').onclick = () => post('refresh');
++$('toggle').onclick = () => snap && snap.running ? post('stop') : post('start', {source: $('source').value});
+ $('lead').onchange = () => post('lead', {ms: +$('lead').value});
+ $('autostop').onchange = () => post('autostop', {min: +$('autostop').value || 0});
+-$('volsync').onchange =() => post('volumesync', {on: $('volsync').checked});
++$('volsync').onchange = () => post('volumesync', {on: $('volsync').checked});
+ $('tvOn').onchange = () => post('tv', {on: $('tvOn').checked});
+-const edit = (changes) => post('tv', {preset: editing, ...changes});
++$('tvOnQ').onchange = () => post('tv', {on: $('tvOnQ').checked});
+ $('aiOn').onchange = () => post('tv', {aiSwitch: $('aiOn').checked});
+-$('aiSpeed').onchange = () => post('tv', {switchSpeed: $('aiSpeed').value});
+-for (const [id, name] of [['pGeneral', 'general'], ['pMusic', 'music']]) $(id).onclick = () => {
+-  editing = name;
+-  if (snap && snap.tv && !snap.tv.aiSwitch) post('tv', {activePreset: name});
+-};
++$('aiSpeed').onclick = (e) => { const v = e.target.dataset.s; if (v) { press($('aiSpeed'), 's', v); post('tv', {switchSpeed: v}); } };
++const playPreset = (name) => { if (snap && snap.tv && !snap.tv.aiSwitch) post('tv', {activePreset: name}); };
++$('presetQ').onclick = (e) => { const v = e.target.dataset.p; if (v) { editing = v; playPreset(v); } };
++$('presetEdit').onclick = (e) => { const v = e.target.dataset.p; if (v) { editing = v; press($('presetEdit'), 'p', v); playPreset(v); if (snap) renderTv(snap.tv); } };
++const edit = (changes) => post('tv', {preset: editing, ...changes});
++for (const [id, k] of [['tvLvl', 'tvLevelDb'], ['tvDlg', 'dialogueDb'], ['tvCut', 'voiceCutDb'], ['tvBass', 'bassDb']]) {
++  $(id).oninput = () => { touched = Date.now(); fill($(id)); };
++  $(id).onchange = () => { touched = Date.now(); edit({[k]: +$(id).value}); };
++}
++$('tvDyn').onclick = (e) => { const v = e.target.dataset.d; if (v) { press($('tvDyn'), 'd', v); edit({dynamics: v}); } };
+ $('tvRoom').onchange = () => edit({roomEq: $('tvRoom').checked});
+-$('tvLvl').onchange = () => edit({tvLevelDb: +$('tvLvl').value});
+-$('tvDlg').onchange =() => edit({dialogueDb: +$('tvDlg').value});
+-$('tvCut').onchange =() => edit({voiceCutDb: +$('tvCut').value});
+-$('tvBass').onchange = () => edit({bassDb: +$('tvBass').value});
+-$('tvDyn').onchange = () => edit({dynamics: $('tvDyn').value});
+-$('refresh').onclick = () => post('refresh');
+-$('toggle').onclick = () => snap && snap.running ? post('stop') : post('start', {source: $('source').value});
+-$('addForm').onsubmit = async (e) => {
+-  e.preventDefault();
+-  const j = await post('add', {address: $('addr').value});
+-  if (j && j.ok) $('addr').value = '';
+-};
++$('addForm').onsubmit = async (e) => { e.preventDefault(); const j = await post('add', {address: $('addr').value}); if (j && j.ok) $('addr').value = ''; };
++
++route();
+ connect();
+ </script>
+ </body>

@@ -1,0 +1,22 @@
+--- a/content.html
++++ b/content.html
+@@ -180,6 +180,10 @@
+ .seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
+ .seg button:disabled { opacity: .5; cursor: default; }
+ .seg.small button { min-height: 36px; font-size: 13px; }
++/* Separate pills instead of a joined group (the timeline range; the user, 2026-11-22). */
++.seg.pills { gap: 6px; border-radius: 0; overflow: visible; }
++.seg.pills button { border-radius: 999px; }
++.seg.pills button:focus-visible { outline-offset: 2px; }
+ 
+ /* slider */
+ .slider { padding: 6px 0; }
+@@ -358,7 +362,7 @@
+ 
+       <div class="card">
+         <div class="tl-head"><h2 style="margin:0">Timeline</h2>
+-          <div class="seg small" id="range">
++          <div class="seg small pills" id="range">
+             <button type="button" data-r="3600">1 h</button><button type="button" data-r="21600">6 h</button>
+             <button type="button" data-r="86400" aria-pressed="true">24 h</button><button type="button" data-r="604800">7 days</button></div></div>
+         <div class="striplbl">Decision</div>

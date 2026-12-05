@@ -1,0 +1,110 @@
+--- a/index.html
++++ b/index.html
+@@ -246,7 +246,21 @@
+ .spk .err { font-size: 13px; color: var(--err); margin-top: 10px; }
+ .pair { display: grid; gap: 10px; background: var(--highest); border-radius: 20px; padding: 12px; }
+ .spk-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+-.delayin { width: 96px; min-height: 40px; border-radius: 12px; text-align: right; }
++/* number stepper: our own − / + buttons; the browser's spin arrows are hidden (they take no styling) */
++.stepper { display: inline-flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px; background: var(--highest); }
++.stepper input { width: 64px; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 16px; font-weight: 600;
++  text-align: center; padding: 0; -moz-appearance: textfield; appearance: textfield; outline: none; }
++.stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
++.stepper:focus-within { box-shadow: 0 0 0 2px var(--primary); }
++.stepper .st { flex-shrink: 0; width: 40px; height: 40px; border: 0; border-radius: 50%; cursor: pointer; display: grid; place-items: center;
++  background: var(--secondary-c); color: var(--on-secondary-c); transition: transform .2s var(--spring), border-radius .25s var(--spring); }
++.stepper .st:hover { border-radius: 14px; }
++.stepper .st:active { transform: scale(.9); }
++.stepper .st:disabled { opacity: .38; cursor: default; transform: none; }
++.stepper .st svg { width: 20px; height: 20px; }
++.stepper.small .st { width: 32px; height: 32px; }
++.stepper.small .st svg { width: 18px; height: 18px; }
++.stepper.small input { width: 52px; font-size: 14px; }
+ .mini { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
+ .mini b { width: 110px; flex-shrink: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ .mini input { flex: 1; }
+@@ -283,6 +297,8 @@
+   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor"/></symbol>
+   <symbol id="i-wave" viewBox="0 0 24 24"><path fill="currentColor" d="M3 10h2v4H3v-4Zm4-3h2v10H7V7Zm4-4h2v18h-2V3Zm4 5h2v8h-2V8Zm4 2h2v4h-2v-4Z"/></symbol>
+   <symbol id="i-refresh" viewBox="0 0 24 24"><path fill="currentColor" d="M17.6 6.4A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4l-2.4 2.4Z"/></symbol>
++  <symbol id="i-minus" viewBox="0 0 24 24"><path fill="currentColor" d="M5 11h14v2H5z"/></symbol>
++  <symbol id="i-plus" viewBox="0 0 24 24"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></symbol>
+   <symbol id="i-down" viewBox="0 0 24 24"><path fill="currentColor" d="M7 10l5 5 5-5H7Z"/></symbol>
+   <symbol id="i-check" viewBox="0 0 24 24"><path fill="currentColor" d="M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6 11-11-1.4-1.4-9.6 9.6Z"/></symbol>
+   <symbol id="i-warn" viewBox="0 0 24 24"><path fill="currentColor" d="M1 21 12 2l11 19H1Zm12-3v-2h-2v2h2Zm0-4V9h-2v5h2Z"/></symbol>
+@@ -410,8 +426,8 @@
+         <p class="hint">Less buffer is less delay, and a bigger chance of dropouts on a weak Wi-Fi link.</p>
+       </div>
+       <div class="card">
+-        <label class="field"><span>Let the speakers go after this long without sound</span>
+-          <div class="row"><input class="input num" id="autostop" type="number" min="0" max="1440" step="1" style="max-width:140px"><span class="muted">minutes · 0 streams always</span></div></label>
++        <div class="field"><span>Let the speakers go after this long without sound</span>
++          <div class="row"><span class="stepper"><button type="button" class="st" data-d="-1" aria-label="Less"><svg><use href="#i-minus"/></svg></button><input class="num" id="autostop" type="number" min="0" max="1440" step="1" aria-label="Minutes without sound"><button type="button" class="st" data-d="1" aria-label="More"><svg><use href="#i-plus"/></svg></button></span><span class="muted">minutes · 0 streams always</span></div></div>
+         <p class="hint">They are taken back the moment sound arrives; the first 1–2 seconds of it are not heard.</p>
+       </div>
+       <div class="card">
+@@ -582,7 +598,7 @@
+ 
+   // settings
+   if (!leadDD.isOpen()) leadDD.setValue(String(s.leadMs));
+-  if (!busy($('autostop'))) $('autostop').value = String(s.autoStopMin);
++  if (!busy($('autostop'))) { $('autostop').value = String(s.autoStopMin); paintStepper($('autostop')); }
+   $('volsync').checked = !!s.volumeSync;
+   text($('syncChip'), s.volumeSync ? 'Linked' : 'Each its own'); $('syncChip').className = 'chip' + (s.volumeSync ? ' pri' : '');
+   setStat('stGap', s.running ? s.gapMaxMs : null); setStat('stSend', s.running ? s.commitMaxMs : null);
+@@ -657,7 +673,7 @@
+   text(r.miniName, p.name);
+   if (ready && Date.now() - touched > 1200) {
+     if (p.volume != null) for (const [v, n] of [[r.vol, r.volv], [r.miniVol, r.miniV]]) if (document.activeElement !== v) { v.value = p.volume; fill(v); text(n, p.volume); }
+-    if (document.activeElement !== r.delay && p.delayMs != null) r.delay.value = p.delayMs;
++    if (document.activeElement !== r.delay && Date.now() - touched > 1200 && p.delayMs != null) { r.delay.value = p.delayMs; paintStepper(r.delay); }
+     press(r.chan, 'c', p.channel || 'stereo');
+     text(r.mute, p.muted ? 'Unmute' : 'Mute'); r.mute.className = 'btn ' + (p.muted ? 'filled' : 'tonal');
+   }
+@@ -684,7 +700,7 @@
+         <div class="spk-tools">
+           <button class="btn tonal mute">Mute</button>
+           <span class="grow"></span>
+-          <label class="row muted" style="font-size:13px">Delay <input class="input delayin num" type="number" min="0" max="2000" step="5"> ms</label>
++          <div class="row muted" style="font-size:13px">Delay <span class="stepper small"><button type="button" class="st" data-d="-1" aria-label="Less"><svg><use href="#i-minus"/></svg></button><input class="delayin num" type="number" min="0" max="2000" step="5" aria-label="Delay in ms"><button type="button" class="st" data-d="1" aria-label="More"><svg><use href="#i-plus"/></svg></button></span> ms</div>
+         </div>
+       </div>
+     </div>
+@@ -716,6 +732,37 @@
+ // ---------- controls ----------
+ $('refresh').onclick = () => post('refresh');
+ $('toggle').onclick = () => snap && snap.running ? post('stop') : post('start', {source: srcDD.value || ''});
++// Steppers: − / + step the number input and fire its own change handler, as typing does. A held button repeats.
++document.addEventListener('pointerdown', (e) => {
++  const b = e.target.closest('.stepper .st'); if (!b || b.disabled) return;
++  e.preventDefault();
++  const inp = b.parentElement.querySelector('input');
++  let timer = null, fired = false;
++  const step = () => {
++    touched = Date.now();
++    const before = inp.value;
++    if (inp.value === '') inp.value = inp.min || '0';
++    b.dataset.d === '1' ? inp.stepUp() : inp.stepDown();
++    if (inp.value !== before) { fired = true; paintStepper(inp); }
++  };
++  const end = () => {
++    clearTimeout(timer); clearInterval(timer); document.removeEventListener('pointerup', end); document.removeEventListener('pointercancel', end);
++    if (fired) inp.dispatchEvent(new Event('change'));
++  };
++  step(); timer = setTimeout(() => { timer = setInterval(step, 70); }, 450);
++  document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
++});
++document.addEventListener('keydown', (e) => {
++  const b = e.target.closest && e.target.closest('.stepper .st');
++  if (!b || (e.key !== 'Enter' && e.key !== ' ')) return;
++  e.preventDefault(); const inp = b.parentElement.querySelector('input');
++  b.dataset.d === '1' ? inp.stepUp() : inp.stepDown(); touched = Date.now(); paintStepper(inp); inp.dispatchEvent(new Event('change'));
++});
++function paintStepper(inp) {
++  const [lo, hi] = inp.parentElement.querySelectorAll('.st'), v = +inp.value;
++  lo.disabled = inp.min !== '' && v <= +inp.min; hi.disabled = inp.max !== '' && v >= +inp.max;
++}
++document.addEventListener('input', (e) => { if (e.target.closest && e.target.closest('.stepper')) paintStepper(e.target); });
+ $('autostop').onchange = () => post('autostop', {min: +$('autostop').value || 0});
+ $('volsync').onchange = () => post('volumesync', {on: $('volsync').checked});
+ $('tvOn').onchange = () => post('tv', {on: $('tvOn').checked});

@@ -1,0 +1,265 @@
+--- a/index.html
++++ b/index.html
+@@ -180,6 +180,29 @@
+ .seg button:disabled { opacity: .5; cursor: default; }
+ .seg.small button { min-height: 36px; font-size: 13px; }
+ 
++/* dropdown: our own menu, since a <select>'s list is drawn by the browser and cannot be styled */
++.dd { position: relative; }
++.dd-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 10px 0 16px; border: 0; border-radius: 999px;
++  background: var(--highest); font-weight: 600; font-size: 14px; cursor: pointer; transition: background-color .2s; text-align: left; }
++.dd-btn:hover, .dd-btn[aria-expanded="true"] { background: var(--secondary-c); color: var(--on-secondary-c); }
++.dd-btn > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.dd-btn svg { flex-shrink: 0; width: 22px; height: 22px; transition: transform .3s var(--spring); }
++.dd-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
++.dd-btn:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
++.dd.full .dd-btn { width: 100%; min-height: 52px; border-radius: 16px; padding: 0 12px 0 16px; font-weight: 400; font-size: 15px; }
++.dd-menu { position: absolute; z-index: 10; right: 0; top: calc(100% + 6px); min-width: 200px; margin: 0; padding: 6px; list-style: none;
++  background: var(--container); border-radius: 20px; box-shadow: 0 6px 24px rgba(0, 0, 0, .22), 0 1px 3px rgba(0, 0, 0, .12);
++  transform-origin: top right; animation: pop .28s var(--spring); }
++.dd.full .dd-menu { left: 0; max-height: min(60vh, 420px); overflow-y: auto; transform-origin: top center; }
++@keyframes pop { from { opacity: 0; transform: scale(.88) translateY(-6px); } }
++.dd-menu li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 14px; border-radius: 14px;
++  font-size: 14px; font-weight: 500; cursor: pointer; outline: none; }
++.dd-menu li:hover, .dd-menu li:focus-visible { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
++.dd-menu li[aria-selected="true"] { background: var(--secondary-c); color: var(--on-secondary-c); font-weight: 650; }
++.dd-menu li svg { flex-shrink: 0; width: 18px; height: 18px; visibility: hidden; }
++.dd-menu li[aria-selected="true"] svg { visibility: visible; }
++.dd-menu li.grp { cursor: default; padding: 12px 14px 4px; font-size: 12px; font-weight: 650; color: var(--on-surface-v); background: none; }
++
+ /* slider */
+ .slider { padding: 6px 0; }
+ .slider .lbl { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
+@@ -260,6 +283,8 @@
+   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor"/></symbol>
+   <symbol id="i-wave" viewBox="0 0 24 24"><path fill="currentColor" d="M3 10h2v4H3v-4Zm4-3h2v10H7V7Zm4-4h2v18h-2V3Zm4 5h2v8h-2V8Zm4 2h2v4h-2v-4Z"/></symbol>
+   <symbol id="i-refresh" viewBox="0 0 24 24"><path fill="currentColor" d="M17.6 6.4A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4l-2.4 2.4Z"/></symbol>
++  <symbol id="i-down" viewBox="0 0 24 24"><path fill="currentColor" d="M7 10l5 5 5-5H7Z"/></symbol>
++  <symbol id="i-check" viewBox="0 0 24 24"><path fill="currentColor" d="M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6 11-11-1.4-1.4-9.6 9.6Z"/></symbol>
+   <symbol id="i-warn" viewBox="0 0 24 24"><path fill="currentColor" d="M1 21 12 2l11 19H1Zm12-3v-2h-2v2h2Zm0-4V9h-2v5h2Z"/></symbol>
+ </svg>
+ 
+@@ -295,10 +320,10 @@
+       <div class="banner warn" id="quiet" hidden><svg width="20" height="20"><use href="#i-warn"/></svg><span></span></div>
+ 
+       <div class="card" style="margin-top:16px">
+-        <label class="field"><span>Input</span>
+-          <div class="row"><select class="select grow" id="source"></select>
++        <div class="field"><span>Input</span>
++          <div class="row"><div class="dd full grow" id="source"></div>
+             <button class="iconbtn" id="refresh" title="Look for inputs again" aria-label="Look for inputs again"><svg width="22" height="22"><use href="#i-refresh"/></svg></button></div>
+-        </label>
++        </div>
+       </div>
+ 
+       <div class="card tonal">
+@@ -380,16 +405,8 @@
+       <h2 class="big">Settings</h2>
+       <p class="sub">How far ahead the speakers are fed, and when streaming lets go.</p>
+       <div class="card">
+-        <label class="field"><span>Buffer ahead</span>
+-          <select class="select" id="lead">
+-            <option value="0">Speaker's own choice (Echoes ask for 2000 ms)</option>
+-            <option value="1000">1000 ms</option><option value="500">500 ms</option><option value="300">300 ms</option>
+-            <option value="200">200 ms</option><option value="150">150 ms</option><option value="125">125 ms</option>
+-            <option value="110">110 ms</option><option value="100">100 ms</option><option value="90">90 ms</option>
+-            <option value="80">80 ms</option><option value="75">75 ms</option><option value="70">70 ms</option>
+-            <option value="65">65 ms</option><option value="60">60 ms</option><option value="50">50 ms</option>
+-            <option value="40">40 ms (experimental)</option><option value="30">30 ms (experimental)</option>
+-          </select></label>
++        <div class="field"><span>Buffer ahead</span>
++          <div class="dd full" id="lead"></div></div>
+         <p class="hint">Less buffer is less delay, and a bigger chance of dropouts on a weak Wi-Fi link.</p>
+       </div>
+       <div class="card">
+@@ -472,19 +489,61 @@
+ 
+ function renderSources(s) {
+   const sig = JSON.stringify([s.sources, s.source]);
+-  if (sig === lastSources || document.activeElement === $('source')) return;
++  if (sig === lastSources || srcDD.isOpen()) return;
+   lastSources = sig;
+-  const sel = $('source'); sel.innerHTML = '';
+-  const add = (parent, value, label) => { const o = document.createElement('option'); o.value = value; o.textContent = label; parent.appendChild(o); };
+-  add(sel, '', 'Choose an input…');
+-  for (const x of s.sources) if (!x.monitor) add(sel, x.name, x.label + (x.port ? ' · ' + x.port : ''));
++  const list = [{value: '', label: 'Choose an input…'}];
++  for (const x of s.sources) if (!x.monitor) list.push({value: x.name, label: x.label + (x.port ? ' · ' + x.port : '')});
+   const mon = s.sources.filter((x) => x.monitor);
+-  if (mon.length) { const g = document.createElement('optgroup'); g.label = 'What a speaker is playing'; mon.forEach((x) => add(g, x.name, x.label)); sel.appendChild(g); }
+-  const t = document.createElement('optgroup'); t.label = 'Tests';
+-  add(t, 'test:clicks', 'Clicks (a tick every second)'); add(t, 'test:tone', 'Steady 440 Hz tone'); add(t, 'test:sides', 'Left/right beeps');
+-  sel.appendChild(t);
+-  sel.value = s.source || '';
++  if (mon.length) list.push({group: 'What a speaker is playing'}, ...mon.map((x) => ({value: x.name, label: x.label})));
++  list.push({group: 'Tests'}, {value: 'test:clicks', label: 'Clicks (a tick every second)'},
++    {value: 'test:tone', label: 'Steady 440 Hz tone'}, {value: 'test:sides', label: 'Left/right beeps'});
++  srcDD.setItems(list);
++  srcDD.setValue(s.source || '');
++}
++
++// A dropdown with our own menu. items: [{value, label} | {group: 'heading'}]. onPick(value) on a choice.
++function dropdown(box, label, onPick) {
++  box.innerHTML = `<button type="button" class="dd-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="${label}"><span></span><svg><use href="#i-down"/></svg></button>
++    <ul class="dd-menu" role="listbox" aria-label="${label}" hidden></ul>`;
++  const btn = box.firstElementChild, menu = box.lastElementChild;
++  let items = [], value = null;
++  const opts = () => [...menu.querySelectorAll('li[role="option"]')];
++  const show = () => { const it = items.find((x) => x.value === value); btn.firstElementChild.textContent = it ? it.label : ''; };
++  const open = (on) => {
++    menu.hidden = !on; btn.setAttribute('aria-expanded', String(on));
++    if (on) { const sel = opts().find((li) => li.getAttribute('aria-selected') === 'true') || opts()[0]; if (sel) { sel.focus(); sel.scrollIntoView({block: 'nearest'}); } }
++  };
++  const dd = {
++    get value() { return value; },
++    isOpen: () => !menu.hidden,
++    setItems(list) {
++      items = list.filter((x) => !x.group);
++      menu.innerHTML = list.map((x) => x.group ? `<li class="grp" role="presentation">${x.group}</li>`
++        : `<li role="option" tabindex="-1" data-v="${x.value.replace(/"/g, '&quot;')}"></li>`).join('');
++      opts().forEach((li, i) => { li.textContent = items[i].label; li.insertAdjacentHTML('beforeend', '<svg><use href="#i-check"/></svg>'); });
++      dd.setValue(value);
++    },
++    setValue(v) { value = v; opts().forEach((li) => li.setAttribute('aria-selected', String(li.dataset.v === v))); show(); },
++  };
++  const pick = (li) => { dd.setValue(li.dataset.v); open(false); btn.focus(); onPick(li.dataset.v); };
++  btn.onclick = () => open(menu.hidden);
++  btn.onkeydown = (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); open(true); } };
++  menu.onclick = (e) => { const li = e.target.closest('li[role="option"]'); if (li) pick(li); };
++  menu.onkeydown = (e) => {
++    const all = opts(), i = all.indexOf(document.activeElement);
++    if (e.key === 'ArrowDown') { e.preventDefault(); all[Math.min(all.length - 1, i + 1)].focus(); }
++    else if (e.key === 'ArrowUp') { e.preventDefault(); all[Math.max(0, i - 1)].focus(); }
++    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (i >= 0) pick(all[i]); }
++    else if (e.key === 'Escape' || e.key === 'Tab') { open(false); btn.focus(); }
++  };
++  document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !box.contains(e.target)) open(false); });
++  return dd;
+ }
++const LEADS = [['0', "Speaker's own choice (Echoes ask for 2000 ms)"], ...[1000, 500, 300, 200, 150, 125, 110, 100, 90, 80, 75, 70, 65, 60, 50]
++  .map((n) => [String(n), n + ' ms']), ['40', '40 ms (experimental)'], ['30', '30 ms (experimental)']];
++const srcDD = dropdown($('source'), 'Input', (v) => post('source', {source: v}));
++const leadDD = dropdown($('lead'), 'Buffer ahead', (v) => post('lead', {ms: +v}));
++leadDD.setItems(LEADS.map(([value, label]) => ({value, label})));
+ 
+ const pct = (db) => Math.max(0, Math.min(1, (db + 60) / 60));
+ 
+@@ -522,7 +581,7 @@
+   show($('quiet'), !!q); text($('quiet').lastElementChild, q);
+ 
+   // settings
+-  if (!busy($('lead'))) $('lead').value = String(s.leadMs);
++  if (!leadDD.isOpen()) leadDD.setValue(String(s.leadMs));
+   if (!busy($('autostop'))) $('autostop').value = String(s.autoStopMin);
+   $('volsync').checked = !!s.volumeSync;
+   text($('syncChip'), s.volumeSync ? 'Linked' : 'Each its own'); $('syncChip').className = 'chip' + (s.volumeSync ? ' pri' : '');
+@@ -655,10 +714,8 @@
+ }
+ 
+ // ---------- controls ----------
+-$('source').onchange = () => post('source', {source: $('source').value});
+ $('refresh').onclick = () => post('refresh');
+-$('toggle').onclick = () => snap && snap.running ? post('stop') : post('start', {source: $('source').value});
+-$('lead').onchange = () => post('lead', {ms: +$('lead').value});
++$('toggle').onclick = () => snap && snap.running ? post('stop') : post('start', {source: srcDD.value || ''});
+ $('autostop').onchange = () => post('autostop', {min: +$('autostop').value || 0});
+ $('volsync').onchange = () => post('volumesync', {on: $('volsync').checked});
+ $('tvOn').onchange = () => post('tv', {on: $('tvOn').checked});
+--- a/content.html
++++ b/content.html
+@@ -180,10 +180,24 @@
+ .seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
+ .seg button:disabled { opacity: .5; cursor: default; }
+ .seg.small button { min-height: 36px; font-size: 13px; }
+-/* Separate pills instead of a joined group (the timeline range; the user, 2026-11-22). */
+-.seg.pills { gap: 6px; border-radius: 0; overflow: visible; }
+-.seg.pills button { border-radius: 999px; }
+-.seg.pills button:focus-visible { outline-offset: 2px; }
++/* The timeline range: a compact dropdown in the card's header row (the user, 2026-11-22). */
++.dd { position: relative; }
++.dd-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 10px 0 16px; border: 0; border-radius: 999px;
++  background: var(--highest); font-weight: 600; font-size: 14px; cursor: pointer; transition: background-color .2s; }
++.dd-btn:hover, .dd-btn[aria-expanded="true"] { background: var(--secondary-c); color: var(--on-secondary-c); }
++.dd-btn svg { width: 20px; height: 20px; transition: transform .3s var(--spring); }
++.dd-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
++.dd-btn:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
++.dd-menu { position: absolute; z-index: 10; right: 0; top: calc(100% + 6px); min-width: 200px; margin: 0; padding: 6px; list-style: none;
++  background: var(--container); border-radius: 20px; box-shadow: 0 6px 24px rgba(0, 0, 0, .22), 0 1px 3px rgba(0, 0, 0, .12);
++  transform-origin: top right; animation: pop .28s var(--spring); }
++@keyframes pop { from { opacity: 0; transform: scale(.85) translateY(-6px); } }
++.dd-menu li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 14px; border-radius: 14px;
++  font-size: 14px; font-weight: 500; cursor: pointer; outline: none; }
++.dd-menu li:hover, .dd-menu li:focus-visible { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
++.dd-menu li[aria-selected="true"] { background: var(--secondary-c); color: var(--on-secondary-c); font-weight: 650; }
++.dd-menu li svg { width: 18px; height: 18px; visibility: hidden; }
++.dd-menu li[aria-selected="true"] svg { visibility: visible; }
+ 
+ /* slider */
+ .slider { padding: 6px 0; }
+@@ -308,8 +322,7 @@
+ .clip .seg button { background: var(--low); }
+ .chip.music { background: var(--primary-c); color: var(--on-primary-c); }
+ .chip.speech { background: color-mix(in srgb, var(--speech) 24%, var(--surface)); color: var(--on-surface); }
+-.tl-head { display: grid; gap: 12px; }
+-@media (min-width: 600px) { .tl-head { grid-template-columns: auto minmax(0, 1fr); align-items: center; } }
++.tl-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+ .cols > div + div { margin-top: 16px; }
+ @media (min-width: 1200px) { .cols > div + div { margin-top: 0; } .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; } }
+ </style>
+@@ -327,6 +340,8 @@
+   <symbol id="i-warn" viewBox="0 0 24 24"><path fill="currentColor" d="M1 21 12 2l11 19H1Zm12-3v-2h-2v2h2Zm0-4V9h-2v5h2Z"/></symbol>
+ </svg>
+ <svg width="0" height="0" style="position:absolute" aria-hidden="true">
++  <symbol id="i-down" viewBox="0 0 24 24"><path fill="currentColor" d="M7 10l5 5 5-5H7Z"/></symbol>
++  <symbol id="i-check" viewBox="0 0 24 24"><path fill="currentColor" d="M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6 11-11-1.4-1.4-9.6 9.6Z"/></symbol>
+   <symbol id="i-back" viewBox="0 0 24 24"><path fill="currentColor" d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2Z"/></symbol>
+ </svg>
+ 
+@@ -362,9 +377,14 @@
+ 
+       <div class="card">
+         <div class="tl-head"><h2 style="margin:0">Timeline</h2>
+-          <div class="seg small pills" id="range">
+-            <button type="button" data-r="3600">1 h</button><button type="button" data-r="21600">6 h</button>
+-            <button type="button" data-r="86400" aria-pressed="true">24 h</button><button type="button" data-r="604800">7 days</button></div></div>
++          <div class="dd" id="range">
++            <button type="button" class="dd-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="How far back"><span>Last 24 hours</span><svg><use href="#i-down"/></svg></button>
++            <ul class="dd-menu" role="listbox" aria-label="How far back" hidden>
++              <li role="option" tabindex="-1" data-v="3600">Last hour<svg><use href="#i-check"/></svg></li>
++              <li role="option" tabindex="-1" data-v="21600">Last 6 hours<svg><use href="#i-check"/></svg></li>
++              <li role="option" tabindex="-1" data-v="86400" aria-selected="true">Last 24 hours<svg><use href="#i-check"/></svg></li>
++              <li role="option" tabindex="-1" data-v="604800">Last 7 days<svg><use href="#i-check"/></svg></li>
++            </ul></div></div>
+         <div class="striplbl">Decision</div>
+         <div class="strip" id="strip" role="img" aria-label="The decision over time"></div>
+         <div class="striplbl">What each window sounded like</div>
+@@ -516,7 +536,28 @@
+   r.style.setProperty('--p', (r.value / 10) + '%');
+   if (isFinite(a.duration)) a.currentTime = r.value / 1000 * a.duration;
+ });
+-$('range').onclick = (e) => { const v = e.target.dataset.r; if (v) { range = +v; press($('range'), 'r', v); render(); } };
++// The range menu: our own, since a <select>'s list is drawn by the browser and cannot be styled.
++(function () {
++  const box = $('range'), btn = box.querySelector('.dd-btn'), menu = box.querySelector('.dd-menu'), items = [...menu.children];
++  const open = (on) => {
++    menu.hidden = !on; btn.setAttribute('aria-expanded', String(on));
++    if (on) (items.find((i) => i.getAttribute('aria-selected') === 'true') || items[0]).focus(); };
++  const pick = (li) => {
++    items.forEach((i) => i.setAttribute('aria-selected', String(i === li)));
++    btn.firstElementChild.textContent = li.firstChild.textContent;
++    range = +li.dataset.v; open(false); btn.focus(); render(); };
++  btn.onclick = () => open(menu.hidden);
++  menu.onclick = (e) => { const li = e.target.closest('li'); if (li) pick(li); };
++  menu.onkeydown = (e) => {
++    const i = items.indexOf(document.activeElement);
++    if (e.key === 'ArrowDown') { e.preventDefault(); items[Math.min(items.length - 1, i + 1)].focus(); }
++    else if (e.key === 'ArrowUp') { e.preventDefault(); items[Math.max(0, i - 1)].focus(); }
++    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (i >= 0) pick(items[i]); }
++    else if (e.key === 'Escape' || e.key === 'Tab') { open(false); btn.focus(); }
++  };
++  btn.onkeydown = (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); open(true); } };
++  document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !box.contains(e.target)) open(false); });
++})();
+ $('filter').onclick = (e) => { const v = e.target.dataset.f; if (v) { filter = v; press($('filter'), 'f', v); render(); } };
+ $('saving').onchange = async () => { await post('/content/saving', {on: $('saving').checked}); load(); };
+ $('clear').onclick = async () => { if (confirm('Delete every saved clip? This cannot be undone.')) { await post('/content/clear'); load(); } };
