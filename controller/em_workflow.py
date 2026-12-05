@@ -42,6 +42,7 @@ import numpy as np
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from websockets.asyncio.client import connect
 
+import em_gapfill
 import em_resample
 import em_tasks
 
@@ -198,7 +199,22 @@ async def take_over(device, peers):
 
 
 SHARED_EXCHANGES_MAX = 3
-PROMPT_MAX = 1500        # what the controller asks the model to say first (prompt())
+# Told (device_id, loop time of the last reply audio) when a reply finishes,
+# and (device_id) when a session ends: em_controller hands in em_notify's
+# commit_spoken/drop_staged, so nothing on the voice path imports em_notify.
+reply_done_hooks: list = []
+session_end_hooks: list = []
+
+
+def _run_hooks(hooks, *args) -> None:
+    for hook in list(hooks):
+        try:
+            hook(*args)
+        except Exception:
+            log.warning("a workflow hook failed", exc_info=True)
+
+
+PROMPT_MAX = 5500        # what the controller asks the model to say first (prompt()): a report + wrapper
 
 
 def note_exchange(turn, event):
@@ -416,6 +432,8 @@ async def handshake(config, device_id):
             headers["X-EchoMuse-Scheduler-Url"] = config["_scheduler_url"]
             headers["X-EchoMuse-Scheduler-Token"] = config["_scheduler_token"]
             headers["X-EchoMuse-Local-Schedules"] = "true" if config.get("local_schedules") else "false"
+            import em_claude_bridge  # the external bridge's tools: the add-on's allowlist and heard check
+            em_claude_bridge.add_session_headers(headers)
             # The same source em_workflow_tools.handle()'s own response
             # envelope already uses for this -- without it, a clock-time
             # schedule parsed locally (never seeing an LLM, which is told
@@ -598,7 +616,7 @@ class Bridge:
     async def prompt(self, text, *, listen=True):
         """Open a session that starts with the model saying something, then hears the answer.
 
-        For a speaker-initiated message (the PC task bridge, em_claude_bridge):
+        For a speaker-initiated message (the external bridge, em_claude_bridge):
         the controller sends the server `{"type": "prompt"}` while it is idle,
         plays the reply, and then opens the same bounded turn stream a
         follow-up question uses (reopen_uplink), which the Echo gates on speech
@@ -747,10 +765,10 @@ class Bridge:
 
         Speech already queued goes first, then silence, then the uplink closes
         until the next reply has been heard. Without a warm reference the Echo
-        sends nothing, and the server's own detection decides as before.
+        sends nothing, and the server decides; so too on an answer (follow_up_stream).
         """
         if (not self.active or not self.awake or self.endpointed or not self.accept_audio
-                or self.reply_gated or self.device.muted
+                or self.reply_gated or self.device.muted or self.follow_up_stream
                 or self.status not in {"connected", "connecting"}):
             return False
         self.endpointed = True
@@ -803,9 +821,8 @@ class Bridge:
     async def reopen_uplink(self):
         """After a reply that asked something, open the bounded turn stream for the answer.
 
-        The same stream the native path uses for a follow-up: the Echo gates it
-        on speech, ends it itself after 5s of nothing, and sends end of speech,
-        which arrives here as device_endpoint and closes it again.
+        The Echo gates it on speech (5s with none ends it); its pauses are filled
+        with silence (em_gapfill), and the server decides when the answer ends.
         """
         if (not self.awake or not self.uplink_closed or self.follow_up_stream
                 or self.device.muted):
@@ -991,6 +1008,7 @@ class Bridge:
         if not drain:
             self.session_epoch += 1
         old_session, self.session = self.session, None
+        _run_hooks(session_end_hooks, self.device.device_id)
         self.uplink_closed = False
         self.prompting = False
         if self.follow_up_stream:
@@ -1168,7 +1186,7 @@ class Bridge:
     async def send(self, ws):
         try:
             while True:
-                epoch, pcm = await self.queue.get()
+                epoch, pcm = await em_gapfill.next_frame(self.queue, lambda: self.follow_up_stream and not self.uplink_closed, lambda: self.session_epoch, bytes(FRAME_BYTES))
                 if (self.device.muted or not self.awake or not self.accept_audio
                         or self.reply_gated or epoch != self.session_epoch):
                     continue
@@ -1338,6 +1356,8 @@ class Bridge:
             return
         normal_reply_done = (phase == "listening" and event.get("follow_up")
                              and not event.get("continuation_question"))
+        if normal_reply_done or phase in {"idle", "thanks"} or event.get("terminal"):
+            _run_hooks(reply_done_hooks, self.device.device_id, self.last_reply_pcm)
         if normal_reply_done and self.prompting:
             # The model has said what the controller asked it to: the answer is
             # heard through the bounded turn stream once the reply has played.
@@ -1427,13 +1447,18 @@ class Bridge:
                 if not isinstance(event, dict):
                     raise ProtocolError("invalid_va_pipecat_event")
                 if event.get("type") == "error":
-                    if event.get("code") == "response_timeout":
+                    if event.get("code") in ("response_timeout", "response_timeout_acted"):
                         if self.awake:
                             await self.cancel_output(force=True)
                             # Bundled speech works even when the model or network
                             # cannot answer. Never retry a possibly completed tool.
-                            pcm = await asyncio.to_thread(
-                                (Path(__file__).parent / "sounds" / "response_timeout.pcm").read_bytes)
+                            # `_acted`: a tool that changes something succeeded and
+                            # only Gemini's confirmation is missing (field
+                            # 2026-11-19: the music played and the Echo said the
+                            # response timed out), so the Echo says it was done.
+                            clip = ("response_done.pcm" if event.get("code") == "response_timeout_acted"
+                                    else "response_timeout.pcm")
+                            pcm = await asyncio.to_thread((Path(__file__).parent / "sounds" / clip).read_bytes)
                             self.output_pcm(pcm)
                             await self.end_session(reason="response_timeout", drain=True)
                         raise ProtocolError("response_timeout")

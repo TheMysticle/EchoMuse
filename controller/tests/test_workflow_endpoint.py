@@ -14,6 +14,7 @@ import pytest
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
+import em_gapfill
 import em_player
 import em_state
 import em_workflow as W
@@ -180,5 +181,87 @@ def test_the_marker_on_the_real_data_plane_reaches_the_server_as_silence(fresh_d
                 await asyncio.sleep(.1)
                 assert len(heard) == 1 + round(W.ENDPOINT_SILENCE_S * 1000 / 80)   # uplink closed
                 assert d.mic_queue.empty() and d.voice_queue.empty()               # nothing left for the native path
+        await d.workflow.stop()
+    asyncio.run(main())
+
+
+def test_an_answer_to_a_question_is_ended_by_the_server_not_the_echo(fresh_db):
+    """Field 2026-11-16 19:05:41: after a 28 s question, the Echo's endpointer
+    (its reference taken over its own reply) ended the answer 2.2 s in while
+    the add-on still heard speech."""
+    async def main():
+        d = bridge()
+        try:
+            await d.workflow.wake(1)
+            d.workflow.device_endpoint()
+            drain(d.workflow.queue)
+            await until(lambda: d.workflow.uplink_closed)
+            await d.workflow.reopen_uplink()                            # the reply asked something
+            assert d.workflow.follow_up_stream
+            d.workflow.endpointed = False                               # as the question's own reply leaves it
+            d.workflow.feed(SPEECH)
+            assert not d.workflow.device_endpoint()                     # a pause mid-answer
+            assert not d.workflow.endpointed
+            d.workflow.feed(SPEECH)                                     # the rest of the answer still goes
+            frames = drain(d.workflow.queue)
+            assert frames and all(f == SPEECH for f in frames)          # no silence was injected
+        finally:
+            await d.workflow.stop()
+    asyncio.run(main())
+
+
+def test_a_pause_in_an_answer_reaches_the_server_as_silence(fresh_db, monkeypatch):
+    """Field 2026-11-17 21:37:16: the Echo's turn stream stops sending during a pause
+    (its speech gate), the add-on's VAD forced the user's turn over on no audio, and
+    "you can delete the old draft ..." was cut 2.5 s in. The gaps now carry silence."""
+    async def main():
+        import em_controller as C
+        import em_listen
+        import struct
+        d = bridge()
+        d.data_ws = None
+        d.data_ready.clear()
+        monkeypatch.setattr(em_state, 'devices', {d.device_id: d})
+        monkeypatch.setattr(C, '_link_auth_ok', AsyncMock(return_value=True))
+        monkeypatch.setattr(C, '_not_from_control', lambda *a: None)
+        monkeypatch.setattr(C.em_ble_proxy, 'sync_slots', AsyncMock())
+        heard = []
+
+        async def server(ws):
+            await ws.send(json.dumps(va_hello()))
+            async for raw in ws:
+                if isinstance(raw, bytes):
+                    heard.append(raw)
+
+        async with serve(server, '127.0.0.1', 0) as host, serve(C.handle_data, '127.0.0.1', 0) as sat_host:
+            async with connect(f'ws://127.0.0.1:{sat_host.sockets[0].getsockname()[1]}') as satellite:
+                await satellite.send(json.dumps({'type': 'identify', 'device_id': d.device_id}))
+                await asyncio.wait_for(d.data_ready.wait(), 2)
+                cfg = {'mode': W.PIPECAT, 'endpoint': f'ws://127.0.0.1:{host.sockets[0].getsockname()[1]}/api/assist/esphome'}
+                await d.workflow.apply(cfg, await W.handshake(cfg, d.device_id))
+                await until(lambda: d.workflow.status == 'connected')
+                await d.workflow.wake(42)
+                await satellite.send(struct.pack('>BIH', em_listen.FRAME_TYPE, 42, 0) + SPEECH)
+                await until(lambda: len(heard) == 1)
+                await asyncio.sleep(.3)
+                assert len(heard) == 1                                  # a wake session's gaps are the Echo's own
+                d.workflow.device_endpoint()
+                await until(lambda: d.workflow.uplink_closed)
+                await until(lambda: len(heard) == 1 + round(W.ENDPOINT_SILENCE_S * 1000 / 80))
+                d.workflow.endpointed = False                           # as the question's own reply leaves it
+                await d.workflow.reopen_uplink()                        # the reply asked something
+                start = len(heard)
+                await satellite.send(bytes([C.MIC_FRAME_TYPE, 0, 1]) + SPEECH)
+                await until(lambda: SPEECH in heard[start:])
+                await asyncio.sleep(.3 + em_gapfill.HOLD_S)             # the Echo's gate is closed: nothing comes
+                gap = heard[heard.index(SPEECH, start) + 1:]
+                assert len(gap) >= 4 and all(f == bytes(W.FRAME_BYTES) for f in gap)
+                await satellite.send(bytes([C.MIC_FRAME_TYPE, 0, 2]) + SPEECH)
+                await until(lambda: heard[-1] == SPEECH)                # the rest of the answer follows
+                await d.workflow.close_uplink('reply')
+                await asyncio.sleep(.1)
+                count = len(heard)
+                await asyncio.sleep(.3)
+                assert len(heard) == count                              # no silence once the answer is over
         await d.workflow.stop()
     asyncio.run(main())

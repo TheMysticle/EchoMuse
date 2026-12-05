@@ -143,9 +143,12 @@ def test_microphone_reopens_for_a_clarification_only_once_the_reply_is_heard(fre
             assert d.workflow.queue.empty()
             d.workflow.feed(b'\x04\x00')
             assert not d.workflow.queue.empty()
-            # Its end of speech closes it again and hands back to local listening.
-            assert d.workflow.device_endpoint()
-            await until(lambda: {'type': 'mic_stop'} in controls(d))
+            # The Echo's end of speech is not taken on an answer (its reference
+            # was its own question; field 2026-11-16): the server ends the turn,
+            # and the reply's first audio closes the stream again.
+            assert not d.workflow.device_endpoint() and d.workflow.follow_up_stream
+            await d.workflow.close_uplink("reply")
+            assert {'type': 'mic_stop'} in controls(d)
         finally:
             await finish(d, receiver)
     asyncio.run(main())

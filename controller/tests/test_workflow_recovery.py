@@ -1,6 +1,7 @@
 """Active-room ownership, late reply suppression and local timeout recovery."""
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -86,7 +87,12 @@ def test_stale_reply_cannot_end_new_wake_before_its_speech(fresh_db, monkeypatch
     asyncio.run(run())
 
 
-def test_timeout_plays_bundled_audio_then_recycles(fresh_db, monkeypatch):
+@pytest.mark.parametrize('code, clip', [
+    ('response_timeout', 'response_timeout.pcm'),
+    # Field 2026-11-19: the music played, then "the response timed out".
+    ('response_timeout_acted', 'response_done.pcm'),
+])
+def test_timeout_plays_bundled_audio_then_recycles(fresh_db, monkeypatch, code, clip):
     async def run():
         d = configured('a')
         import em_controller as C
@@ -94,12 +100,13 @@ def test_timeout_plays_bundled_audio_then_recycles(fresh_db, monkeypatch):
         d.workflow.output_pcm = lambda pcm: played.append(pcm)
         played = []
         ws = SimpleNamespace(recv=AsyncMock(return_value=json.dumps({
-            'type': 'error', 'code': 'response_timeout', 'recoverable': False})))
+            'type': 'error', 'code': code, 'recoverable': False})))
         try:
             assert await d.workflow.wake(1)
             with pytest.raises(W.ProtocolError, match='response_timeout'):
                 await d.workflow.receive(ws)
-            assert len(played) == 1 and len(played[0]) > 48000
+            assert played == [(Path(W.__file__).parent / 'sounds' / clip).read_bytes()]
+            assert len(played[0]) > 48000
             assert not d.workflow.awake and not d.voice_lock.locked()
         finally:
             await d.workflow.stop()

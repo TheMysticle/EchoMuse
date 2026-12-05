@@ -48,6 +48,20 @@ STOP_TOOL = {
     ),
     "inputSchema": _schema({}),
 }
+NOTIFY_TOOL = {
+    "name": "EchoMuseNotifications",
+    "description": (
+        "The user's notifications on this speaker: things that were flagged for them without being said "
+        "(for example an email Claude found urgent in their early email check). While any wait, this "
+        "speaker's ring pulses yellow. Call it with action `read` when the user asks for their "
+        "notifications, what they missed, what is waiting, or why the light is yellow; then say each one "
+        "briefly in your own words, oldest first, and stop. One about a draft is a reply Claude saved in "
+        "the user's Gmail Drafts with its recommendation: say it was drafted, never that it was sent. "
+        "Reading them dismisses them here and on the "
+        "speakers grouped with this one. `clear` only when the user asks to clear or dismiss them without "
+        "hearing them. If there are none, say so in a few words."),
+    "inputSchema": _schema({"action": {"type": "string", "enum": ["read", "clear"]}}),
+}
 VOLUME_TOOL = {
     "name": "EchoMuseVolume",
     "description": (
@@ -322,6 +336,27 @@ def duplicate_of(item, items):
     return None
 
 
+async def notifications_result(device_id, action):
+    """What the model gets for EchoMuseNotifications: the notifications this Echo shows
+    (cleared now, or read and dismissed once said), newest last, each with how long ago it came."""
+    import time
+    import em_notify
+    # A clear stops the ring now; a read is dismissed once the reply that says
+    # it has played (em_notify.commit_spoken, from em_workflow).
+    taken = await em_notify.take(device_id, spoken=False) if action == "clear" else em_notify.stage(device_id)
+    now = time.time()
+    if action == "clear":
+        data = {"cleared": len(taken)}
+    elif not taken:
+        data = {"count": 0, "note": "No notifications are waiting."}
+    else:
+        data = {"count": len(taken), "notifications": [
+            {"title": i["title"], "text": i["text"], "when": em_notify.spoken_age(i["created"], now)} for i in taken],
+            "note": "Say each briefly, in your own words, then stop; never read out links. "
+                    "They are dismissed once you have said them."}
+    return {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}], "isError": False}
+
+
 async def handle(request, devices):
     # The middleware/auth wrapper checked the token against this path already.
     if request.get("schedule_satellite") != request.match_info["id"]:
@@ -346,8 +381,9 @@ async def handle(request, devices):
         result = {}
     elif method == "tools/list":
         import em_claude_bridge
-        result = {"tools": [STOP_TOOL, VOLUME_TOOL, *(TOOLS if schedules_enabled else []),
-                            *(em_claude_bridge.CLAUDE_TOOLS if em_claude_bridge.enabled() else [])]}
+        await em_claude_bridge.ensure_tools()
+        result = {"tools": [STOP_TOOL, VOLUME_TOOL, NOTIFY_TOOL, *(TOOLS if schedules_enabled else []),
+                            *em_claude_bridge.tools()]}
     elif method == "tools/call":
         try:
             if live is None or workflow is None or not workflow.active:
@@ -375,8 +411,14 @@ async def handle(request, devices):
                 result = {"content": [{"type": "text", "text": text}], "isError": not ok}
                 response["result"] = result
                 return web.json_response(response, headers={"Cache-Control": "no-store"})
+            if name == "EchoMuseNotifications":
+                action = args.get("action", "read")
+                if set(args) - {"action"} or action not in ("read", "clear"):
+                    raise ValueError("EchoMuseNotifications takes only `action`: read or clear")
+                response["result"] = await notifications_result(live.device_id, action)
+                return web.json_response(response, headers={"Cache-Control": "no-store"})
             import em_claude_bridge
-            if name in em_claude_bridge.TOOL_NAMES:
+            if em_claude_bridge.owns(name):
                 if not em_claude_bridge.enabled():
                     raise ValueError("The PC bridge is not configured on this controller")
                 # The satellite is the bearer key's, never an argument (module docstring).

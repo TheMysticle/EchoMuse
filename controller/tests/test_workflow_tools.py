@@ -75,7 +75,7 @@ def test_mcp_auth_source_scope_device_ack_and_failure(database):
                 assert (await response.json())['result']['capabilities']=={'tools':{}}
                 response=await call('tools/list')
                 assert {tool['name'] for tool in (await response.json())['result']['tools']}=={
-                    'EchoMuseStop','EchoMuseVolume','EchoMuseCreate','EchoMuseList','EchoMuseAction'}
+                    'EchoMuseStop','EchoMuseVolume','EchoMuseNotifications','EchoMuseCreate','EchoMuseList','EchoMuseAction'}
                 response=await call('tools/call',{'name':'EchoMuseCreate','arguments':{'kind':'timer','duration_seconds':300,'timezone':'UTC'}})
                 result=(await response.json())['result']
                 assert result['isError'] is False
@@ -102,7 +102,7 @@ def test_mcp_auth_source_scope_device_ack_and_failure(database):
                     assert (await response.json())['result']['isError']
                 live.workflow.config['local_schedules']=False
                 response=await call('tools/list')
-                assert [tool['name'] for tool in (await response.json())['result']['tools']]==['EchoMuseStop','EchoMuseVolume']
+                assert [tool['name'] for tool in (await response.json())['result']['tools']]==['EchoMuseStop','EchoMuseVolume','EchoMuseNotifications']
                 live.workflow.active=False
                 response=await call('tools/call',{'name':'EchoMuseList'})
                 assert (await response.json())['result']['isError']

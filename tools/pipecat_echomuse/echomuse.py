@@ -942,7 +942,7 @@ async def take_peer_context(service, frame, delay=PEER_COALESCE_S):
 # then opens a bounded turn stream for the answer. Sent the same way as a
 # peer note (outside any activity window, only while idle), but its answer is
 # the point, so it is not dropped.
-PROMPT_MAX = 1500
+PROMPT_MAX = 5500   # = em_workflow.PROMPT_MAX: an email report and its wrapper (2026-11-19: 1,500 cut it mid-way)
 PROMPT_WAIT_S = 20.0
 PROMPT_NOTE = (
     "Not from the user: this is your own system, asking you to speak first. {text}"

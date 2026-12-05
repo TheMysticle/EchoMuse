@@ -130,6 +130,7 @@ import em_schedule
 import em_schedule_share
 import em_groups
 import em_claude_bridge
+import em_notify
 import em_loglevel
 
 _LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s — %(message)s"
@@ -1864,7 +1865,9 @@ async def paint_ring_light(device: Device) -> None:
     try:
         if not device.led_anim_capable or not _ring_idle(device):
             return
-        anim = em_ringlight.to_anim(esphome.get_ring_light(device.device_id))
+        # Waiting notifications (em_notify) win over HA's light.
+        anim = (em_notify.anim_for(device.device_id)
+                or em_ringlight.to_anim(esphome.get_ring_light(device.device_id)))
         if anim is not None:
             await device.send_led_anim(anim)
     except Exception as e:  # a ring colour must never break a turn
@@ -1875,7 +1878,8 @@ async def _ring_light_loop(device: Device) -> None:
     try:
         while True:
             await asyncio.sleep(em_ringlight.REFRESH_S)
-            await paint_ring_light(device)
+            if not em_notify.anim_for(device.device_id):   # em_notify refreshes its own pulse
+                await paint_ring_light(device)
     except asyncio.CancelledError:
         pass
 
@@ -1893,7 +1897,9 @@ async def apply_ring_light(device: Device, state: "em_ringlight.RingLight") -> N
         stop_ring_light(device)
         # Dark. Clear only a ring the light was painting: an off command in
         # the middle of a turn must not wipe the listening ring.
-        if device.led_anim_capable and _ring_idle(device):
+        if em_notify.anim_for(device.device_id):
+            await paint_ring_light(device)
+        elif device.led_anim_capable and _ring_idle(device):
             await device.send_led_anim({"pattern": "off"})
         return
     if device.device_id not in _ring_light_tasks:
@@ -6570,6 +6576,12 @@ async def main():
     await em_schedule_share.load(DB_PATH)
     await em_groups.load(DB_PATH)
     em_groups.start()
+    await em_notify.load(DB_PATH)
+    em_notify.start(paint_ring_light,
+                    lambda d: apply_ring_light(d, esphome.get_ring_light(d.device_id)),
+                    groups=em_groups.groups)
+    em_workflow.reply_done_hooks.append(em_notify.commit_spoken)
+    em_workflow.session_end_hooks.append(em_notify.drop_staged)
     em_state.boards.update(em_boards.decode(await asyncio.get_running_loop()
                            .run_in_executor(None, db.get_config, em_boards.CONFIG_KEY)))
     auth.maybe_generate_bootstrap_token()
